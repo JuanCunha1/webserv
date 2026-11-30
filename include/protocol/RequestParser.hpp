@@ -51,4 +51,5 @@ class RequestParser
 		const std::string &getErrorMessage() const;
 
 		void reset();
+        void resetForNextRequest();
 };

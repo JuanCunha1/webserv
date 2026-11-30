@@ -1,14 +1,4 @@
 #include "network/Server.hpp"
-#include <csignal>
-#include "network/Server.hpp"
-
-#include <csignal>
-#include <cerrno>
-#include <ctime>
-#include <iostream>
-#include <stdexcept>
-#include <unistd.h>
-#include <fcntl.h>
 
 static volatile sig_atomic_t g_running = 1;
 
@@ -141,12 +131,6 @@ void Server::run()
 
 		if (result > 0)
 		{
-			/*
-			** Process the current poll set. If an entry is removed, the next
-			** entry shifts into its index, so do not increment in that case.
-			** Newly accepted clients have revents == 0 and are not processed
-			** until the next poll() call.
-			*/
 			size_t i = 0;
 			while (g_running && i < _pollFds.size())
 			{
@@ -297,6 +281,70 @@ void Server::handleClientEvent(size_t index)
 	}
 }
 
+static std::string lowerString(const std::string &value)
+{
+	std::string result(value);
+	for (size_t i = 0; i < result.size(); ++i)
+		result[i] = static_cast<char>(std::tolower(
+			static_cast<unsigned char>(result[i])));
+	return result;
+}
+
+static std::string hostWithoutPort(const std::string &host)
+{
+	std::string value = lowerString(host);
+	if (!value.empty() && value[0] == '[')
+	{
+		size_t end = value.find(']');
+		if (end != std::string::npos)
+			return value.substr(0, end + 1);
+	}
+	size_t colon = value.find(':');
+	if (colon != std::string::npos)
+		value.erase(colon);
+	return value;
+}
+
+static bool methodIsSupported(const std::string &method)
+{
+	return method == "GET" || method == "POST" || method == "DELETE";
+}
+
+/* Case-insensitive comma-separated Connection header token lookup. */
+static bool hasConnectionToken(const std::string &value,
+	const std::string &wanted)
+{
+	std::string lower = lowerString(value);
+	size_t start = 0;
+	while (start <= lower.size())
+	{
+		size_t comma = lower.find(',', start);
+		std::string token = lower.substr(start,
+			comma == std::string::npos ? std::string::npos : comma - start);
+		size_t first = token.find_first_not_of(" \t");
+		if (first != std::string::npos)
+		{
+			size_t last = token.find_last_not_of(" \t");
+			if (token.substr(first, last - first + 1) == wanted)
+				return true;
+		}
+		if (comma == std::string::npos)
+			break;
+		start = comma + 1;
+	}
+	return false;
+}
+
+static bool requestWantsClose(const Request &request)
+{
+	const std::string connection = request.getHeader("connection");
+	if (hasConnectionToken(connection, "close"))
+		return true;
+	if (request.getVersion() == "HTTP/1.0")
+		return !hasConnectionToken(connection, "keep-alive");
+	return false;
+}
+
 void Server::handleClientRead(size_t index)
 {
 	if (index >= _pollFds.size())
@@ -310,39 +358,156 @@ void Server::handleClientRead(size_t index)
 		return;
 	}
 
-	Client::IOResult result = client->receive();
-	if (result == Client::IO_ERROR)
+	Client::IOResult ioResult = client->receive();
+	if (ioResult == Client::IO_ERROR)
 	{
 		removeClient(index);
 		return;
 	}
 
-	/*
-	** TODO: Parse client->getRequest() here.
-	** - Detect the end of the HTTP headers and request body.
-	** - Enforce client body-size limits using _maxBodySize.
-	** - Select the matching server and location configuration.
-	** - Build the HTTP response and call client->setResponse(...).
-	** - Set shouldClose when the request requires Connection: close.
-	*/
-
-	if (client->hasDataToSend())
-		_pollFds[index].events |= POLLOUT;
-
-	if (result == Client::IO_CLOSED)
+	if (ioResult == Client::IO_CLOSED)
 	{
 		client->setReadClosed(true);
 		_pollFds[index].events &= ~POLLIN;
+	}
 
-		/*
-		** The parser above must get a chance to process any bytes already
-		** received before this close decision is made.
-		*/
-		if (!client->hasDataToSend())
+	if (client->hasRequestError() || client->hasCompleteRequest())
+	{
+		processClientRequest(index);
+		return;
+	}
+
+	/* A peer half-close with an incomplete request cannot be completed. */
+	if (ioResult == Client::IO_CLOSED)
+		removeClient(index);
+}
+
+/* Build one response, then stop reading until that response has drained. */
+void Server::processClientRequest(size_t index)
+{
+	if (index >= _pollFds.size())
+		return;
+
+	int fd = _pollFds[index].fd;
+	Client *client = findClient(fd);
+	if (client == NULL || !client->beginRequestHandling())
+		return;
+
+	Response response;
+	bool closeConnection = false;
+
+	if (client->hasRequestError())
+	{
+		const std::string &message = client->getRequestError();
+		int status = (message.find("too large") != std::string::npos)
+			? 413 : 400;
+		const char *reason = (status == 413)
+			? "Payload Too Large" : "Bad Request";
+		response = ResponseBuilder::error("HTTP/1.1", status, reason);
+		closeConnection = true;
+	}
+	else
+	{
+		const Request &request = client->getRequest();
+		const std::string version = request.getVersion().empty()
+			? "HTTP/1.1" : request.getVersion();
+		closeConnection = requestWantsClose(request);
+
+		/* A half-closed client cannot issue another request. */
+		if (client->isReadClosed())
+			closeConnection = true;
+
+		if (version == "HTTP/1.1" && request.getHeader("host").empty())
+			response = ResponseBuilder::error(version, 400, "Bad Request");
+		else
 		{
-			removeClient(index);
-			return;
+			ServerConfig *selectedServer = NULL;
+			ServerConfig *defaultServer = NULL;
+			std::string requestedHost = hostWithoutPort(
+				request.getHeader("host"));
+
+			for (size_t i = 0; i < _serverConfigs.size(); ++i)
+			{
+				if (_serverConfigs[i].port != client->getServerPort())
+					continue;
+				if (defaultServer == NULL)
+					defaultServer = &_serverConfigs[i];
+				if (!requestedHost.empty()
+					&& lowerString(_serverConfigs[i].serverName) == requestedHost)
+				{
+					selectedServer = &_serverConfigs[i];
+					break;
+				}
+			}
+			if (selectedServer == NULL)
+				selectedServer = defaultServer;
+
+			if (selectedServer == NULL)
+				response = ResponseBuilder::error(version, 500,
+					"Internal Server Error");
+			else
+			{
+				LocationConfig fallbackLocation;
+				fallbackLocation.path = "/";
+				fallbackLocation.root = selectedServer->root;
+				fallbackLocation.index = selectedServer->index;
+				fallbackLocation.allowedMethods.push_back("GET");
+				fallbackLocation.allowedMethods.push_back("POST");
+				fallbackLocation.allowedMethods.push_back("DELETE");
+
+				LocationConfig *location = findLocation(
+					*selectedServer, request.getTarget());
+				if (location == NULL)
+					location = &fallbackLocation;
+
+				if (!methodIsSupported(request.getMethod()))
+					response = ResponseBuilder::error(version, 501,
+						"Not Implemented");
+				else
+				{
+					bool methodAllowed = location->allowedMethods.empty();
+					for (size_t i = 0; i < location->allowedMethods.size(); ++i)
+					{
+						if (location->allowedMethods[i] == request.getMethod())
+						{
+							methodAllowed = true;
+							break;
+						}
+					}
+
+					if (!methodAllowed)
+						response = ResponseBuilder::error(version, 405,
+							"Method Not Allowed");
+					else if (request.getMethod() == "GET")
+						response = GetHandler::handle(request, *selectedServer, *location);
+					else if (request.getMethod() == "POST")
+						response = PostHandler::handle(request, *location);
+					else if (request.getMethod() == "DELETE")
+						response = DeleteHandler::handle(request, *location);
+				}
+			}
 		}
+	}
+
+	/* Errors generated above may request close; preserve HTTP semantics. */
+	if (response.getStatus() >= 400 && client->hasRequestError())
+		closeConnection = true;
+	if (client->isReadClosed())
+		closeConnection = true;
+
+	std::map<std::string, std::string> headers = response.getHeaders();
+	headers["Connection"] = closeConnection ? "close" : "keep-alive";
+	Response wireResponse(response.getStatus(), response.getReason(),
+		response.getVersion(), headers, response.getBody());
+	client->setResponse(wireResponse.toString());
+	client->setShouldClose(closeConnection);
+
+	/* Do not read another request while this response is pending. */
+	int currentIndex = findPollFd(fd);
+	if (currentIndex != -1)
+	{
+		_pollFds[static_cast<size_t>(currentIndex)].events &= ~POLLIN;
+		_pollFds[static_cast<size_t>(currentIndex)].events |= POLLOUT;
 	}
 }
 
@@ -360,25 +525,83 @@ void Server::handleClientWrite(size_t index)
 	}
 
 	Client::IOResult result = client->sendData();
-	if (result != Client::IO_SUCCESS)
+	if (result == Client::IO_ERROR || result == Client::IO_CLOSED)
 	{
 		removeClient(index);
 		return;
 	}
 
-	if (client->hasDataToSend())
+	/* A partial send is not an error: wait for another POLLOUT event. */
+	if (result == Client::IO_WOULD_BLOCK || client->hasDataToSend())
 	{
-		_pollFds[index].events |= POLLOUT;
+		int currentIndex = findPollFd(fd);
+		if (currentIndex != -1)
+			_pollFds[static_cast<size_t>(currentIndex)].events |= POLLOUT;
 		return;
 	}
 
-	_pollFds[index].events &= ~POLLOUT;
+	int currentIndex = findPollFd(fd);
+	if (currentIndex == -1)
+		return;
+	_pollFds[static_cast<size_t>(currentIndex)].events &= ~POLLOUT;
 
 	if (client->shouldClose() || client->isReadClosed())
 	{
-		removeClient(index);
+		removeClient(static_cast<size_t>(currentIndex));
 		return;
 	}
+
+	/* Response finished: reset request state but retain pipelined bytes. */
+	client->prepareNextRequest();
+	currentIndex = findPollFd(fd);
+	if (currentIndex == -1)
+		return;
+
+	if (client->hasRequestError() || client->hasCompleteRequest())
+	{
+		processClientRequest(static_cast<size_t>(currentIndex));
+		return;
+	}
+
+	/* No complete buffered request: wait for more bytes from the socket. */
+	_pollFds[static_cast<size_t>(currentIndex)].events |= POLLIN;
+}
+
+ServerConfig *Server::findServerConfig(int port)
+{
+	for (size_t i = 0; i < _serverConfigs.size(); ++i)
+	{
+		if (_serverConfigs[i].port == port)
+			return &_serverConfigs[i];
+	}
+	return NULL;
+}
+
+LocationConfig *Server::findLocation(ServerConfig &server,
+	const std::string &uri)
+{
+	std::string path = uri;
+	size_t query = path.find('?');
+	if (query != std::string::npos)
+		path.erase(query);
+
+	LocationConfig *best = NULL;
+	size_t bestLength = 0;
+	for (size_t i = 0; i < server.locations.size(); ++i)
+	{
+		const std::string &prefix = server.locations[i].path;
+		if (prefix.empty() || path.compare(0, prefix.size(), prefix) != 0)
+			continue;
+		if (prefix[prefix.size() - 1] != '/' && path.size() > prefix.size()
+			&& path[prefix.size()] != '/' )
+			continue;
+		if (best == NULL || prefix.size() > bestLength)
+		{
+			best = &server.locations[i];
+			bestLength = prefix.size();
+		}
+	}
+	return best;
 }
 
 Client *Server::findClient(int fd)
@@ -431,12 +654,6 @@ void Server::addClient(size_t socketIndex)
 			"Failed to set client socket non-blocking"
 		);
 	}
-
-	/*
-	** Do not use socketIndex to index _serverConfigs: duplicate listeners
-	** are skipped in start(), so the two vector indices are not guaranteed
-	** to correspond. Find a configuration matching this listener instead.
-	*/
 	size_t configIndex = 0;
 	while (configIndex < _serverConfigs.size())
 	{

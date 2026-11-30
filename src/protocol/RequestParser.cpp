@@ -399,3 +399,16 @@ void RequestParser::reset()
 	_request = Request();
 	_errorMessage.clear();
 }
+/*
+** Prepare the parser for the next request on the same connection.
+** Unlike reset(), this deliberately preserves _buffer because it may
+** already contain bytes belonging to a pipelined request.
+*/
+void RequestParser::resetForNextRequest()
+{
+	_complete = false;
+	_error = false;
+	_request = Request();
+	_errorMessage.clear();
+	append("");
+}

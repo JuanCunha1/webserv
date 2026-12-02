@@ -12,7 +12,18 @@
 #include <vector>
 #include <poll.h>
 #include <cerrno>
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <string>
+#include <csignal>
 #include "config/ConfigParser.hpp"
+
+#include "protocol/ResponseBuilder.hpp"
+#include "protocol/handlers/GetHandler.hpp"
+#include "protocol/handlers/PostHandler.hpp"
+#include "protocol/handlers/DeleteHandler.hpp"
+
 
 static const int CLIENT_TIMEOUT = 5;
 
@@ -36,7 +47,9 @@ class Server
 		void handleClientEvent(size_t index);
 		void handleClientRead(size_t index);
 		void handleClientWrite(size_t index);
+		void processClientRequest(size_t index);
 		void handleServerError(size_t index);
+
 
 		int findPollFd(int fd) const;
 

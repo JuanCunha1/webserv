@@ -36,6 +36,7 @@ private:
 		LOC_UPLOAD_PATH,
 		LOC_ROOT,
 		LOC_INDEX,
+		LOC_CGI,
 		LOC_UNKNOWN
 	};
 

@@ -29,6 +29,7 @@ CGI_SRCS = \
 	$(SRC_DIR)/CGI/CgiHandler.cpp \
 	$(SRC_DIR)/CGI/CgiProcess.cpp \
 	$(SRC_DIR)/CGI/CgiManager.cpp \
+	$(SRC_DIR)/CGI/CgiEnvironment.cpp
 
 CONFIG_SRCS = \
 	$(SRC_DIR)/config/ConfigParser.cpp \

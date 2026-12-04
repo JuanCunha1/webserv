@@ -2,6 +2,7 @@
 
 #include <string>
 #include <vector>
+#include <map>
 
 struct LocationConfig
 {
@@ -11,6 +12,7 @@ struct LocationConfig
     std::string uploadPath;
     std::string root;
     std::string index;
+    std::map<std::string, std::string> cgiInterpreters;
 
     LocationConfig()
         : autoindex(false)

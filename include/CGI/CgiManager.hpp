@@ -3,57 +3,44 @@
 #include <vector>
 #include <cstddef>
 
-#include "CGI/CgiProcess.hpp"
+#include "CGI/CgiHandler.hpp"
 
-/*
- * Associates one CGI process with the client that started it.
- * CgiTask does not own the CgiProcess by itself; CgiManager owns
- * processes after a successful add().
- */
 class CgiTask
 {
-	private:
-		int         _clientFd;
-		CgiProcess *_process;
+private:
+	int _clientFd;
+	CgiHandler *_handler;
 
-		CgiTask();
-		CgiTask(const CgiTask &other);
-		CgiTask &operator=(const CgiTask &other);
+	CgiTask();
+	CgiTask(const CgiTask &other);
+	CgiTask &operator=(const CgiTask &other);
 
-	public:
-		CgiTask(int clientFd, CgiProcess *process);
+public:
+	CgiTask(int clientFd, CgiHandler *handler);
 
-		int getClientFd() const;
-		CgiProcess *getProcess() const;
-
-		bool usesFd(int fd) const;
+	int getClientFd() const;
+	CgiHandler *getHandler() const;
+	bool usesFd(int fd) const;
 };
 
 class CgiManager
-	{
-	private:
-		std::vector<CgiTask *> _tasks;
+{
+private:
+	std::vector<CgiTask *> _tasks;
 
-		CgiManager(const CgiManager &other);
-		CgiManager &operator=(const CgiManager &other);
+	CgiManager(const CgiManager &other);
+	CgiManager &operator=(const CgiManager &other);
 
-	public:
-		CgiManager();
-		~CgiManager();
+public:
+	CgiManager();
+	~CgiManager();
 
-		/*
-		* On success, CgiManager takes ownership of process.
-		* On failure, ownership remains with the caller.
-		* A client can have only one active CGI task.
-		*/
-		bool add(int clientFd, CgiProcess *process);
+	bool add(int clientFd, CgiHandler *handler);
+	CgiTask *findCgiByClient(int clientFd) const;
+	CgiTask *findCgiByFd(int pipeFd) const;
+	bool remove(CgiTask *task);
+	bool removeCgiByClient(int clientFd);
 
-		CgiTask *findCgiByClient(int clientFd) const;
-		CgiTask *findCgiByFd(int pipeFd) const;
-
-		bool remove(CgiTask *task);
-		bool removeCgiByClient(int clientFd);
-
-		size_t size() const;
-		CgiTask *at(size_t index) const;
+	size_t size() const;
+	CgiTask *at(size_t index) const;
 };

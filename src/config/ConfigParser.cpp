@@ -282,6 +282,28 @@ void ConfigParser::parseLocation(
 				state.hasIndex = true;
 				break;
 
+			case LOC_CGI:
+			{
+				std::string extension = readValue(pos);
+				std::string interpreter = readValue(pos);
+				if (extension.size() < 2 || extension[0] != '.')
+					throw std::runtime_error(
+						"ConfigParser: CGI extension must start with '.'");
+				for (std::size_t i = 0; i < extension.size(); ++i)
+					extension[i] = static_cast<char>(std::tolower(
+						static_cast<unsigned char>(extension[i])));
+				if (interpreter.empty() || interpreter[0] != '/')
+					throw std::runtime_error(
+						"ConfigParser: CGI interpreter must be an absolute path");
+				if (location.cgiInterpreters.find(extension) !=
+					location.cgiInterpreters.end())
+					throw std::runtime_error(
+						"ConfigParser: duplicate CGI extension: " + extension);
+				location.cgiInterpreters[extension] = interpreter;
+				expect(";", pos);
+				break;
+			}
+
 			default:
 				throw std::runtime_error(
 					"ConfigParser: unknown location directive: " + directive);
@@ -361,5 +383,6 @@ ConfigParser::LocationDirectiveType ConfigParser::getLocationDirectiveType(
 	if (directive == "upload_path") return LOC_UPLOAD_PATH;
 	if (directive == "root") return LOC_ROOT;
 	if (directive == "index") return LOC_INDEX;
+	if (directive == "cgi") return LOC_CGI;
 	return LOC_UNKNOWN;
 }

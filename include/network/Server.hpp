@@ -1,11 +1,10 @@
 #pragma once
 
-#pragma once
-
 #include <vector>
 
 #include "network/Socket.hpp"
 #include "network/Client.hpp"
+#include "CGI/CgiManager.hpp"
 
 #include <iostream>
 #include <stdexcept>
@@ -23,17 +22,21 @@
 #include "protocol/handlers/GetHandler.hpp"
 #include "protocol/handlers/PostHandler.hpp"
 #include "protocol/handlers/DeleteHandler.hpp"
+#include "CGI/CgiEnvironment.hpp"
 
 
 static const int CLIENT_TIMEOUT = 5;
+static const int CGI_TIMEOUT = 10;
+static const size_t CGI_MAX_OUTPUT = 10 * 1024 * 1024;
 
 class Server
 {
 	private:
-		std::vector<Socket *>        _sockets;
-		std::vector<Client *>        _clients;
-		std::vector<struct pollfd>   _pollFds;
-		std::vector<ServerConfig>    _serverConfigs;
+		std::vector<Socket *>		_sockets;
+		std::vector<Client *>		_clients;
+		std::vector<struct pollfd>	_pollFds;
+		std::vector<ServerConfig>	_serverConfigs;
+		CgiManager					_cgiManager;
 
 		Server();
 		Server(const Server &other);
@@ -49,7 +52,15 @@ class Server
 		void handleClientWrite(size_t index);
 		void processClientRequest(size_t index);
 		void handleServerError(size_t index);
-
+		void handleCgiEvent(size_t index);
+		bool startCgi(int clientFd, const std::string &interpreter,
+			const std::string &scriptPath,
+			const std::vector<std::string> &environment,
+			const std::string &requestBody);
+		void finishCgi(CgiTask *task, int errorStatus);
+		void removeCgiPollFds(CgiHandler *handler);
+		void removePollFdByFd(int fd);
+		void checkCgiTasks(std::time_t now);
 
 		int findPollFd(int fd) const;
 
@@ -57,6 +68,7 @@ class Server
 		bool isListeningSocket(int fd) const;
 		bool hasListeningSocket(const std::string &host, int port) const;
 
+		bool isCgiFd(int fd) const;
 		Socket *findListeningSocket(int fd);
 		Client *findClient(int fd);
 

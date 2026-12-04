@@ -46,6 +46,11 @@ CgiHandler::IOResult CgiHandler::handleStdinWritable()
 	return IO_ERROR;
 }
 
+void CgiHandler::closeStdin()
+{
+	_process.closeStdin();
+}
+
 CgiHandler::IOResult CgiHandler::handleStdoutReadable()
 {
 	if (_state != CGI_RUNNING)
@@ -110,11 +115,9 @@ bool CgiHandler::finalize()
 
 void CgiHandler::terminate()
 {
-	if (_state == CGI_RUNNING)
-	{
+	if (!_process.hasChildExited())
 		_process.terminate();
-		_state = CGI_FAILED;
-	}
+	_state = CGI_FAILED;
 }
 
 std::string CgiHandler::trim(const std::string &value)

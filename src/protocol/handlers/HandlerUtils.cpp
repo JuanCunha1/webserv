@@ -1,5 +1,5 @@
 #include "../../../include/protocol/handlers/HandlerUtils.hpp"
-
+#include <iostream>
 
 std::string HandlerUtils::uriPath(const Request &request)
 {
@@ -64,6 +64,15 @@ bool HandlerUtils::buildResourcePath(const Request &request, const ServerConfig 
 
 bool HandlerUtils::buildUploadPath(const Request &request, const LocationConfig &location, std::string &filePath)
 {
+    std::string basePath = location.uploadPath;
+
+    if (basePath.empty())
+        basePath = location.root;
+
+    std::cout << "[POST DEBUG] Upload path: " << location.uploadPath << "\n";
+    std::cout << "[POST DEBUG] Base path: " << basePath << "\n";
+    if (basePath.empty())
+        return false;
     if (location.uploadPath.empty())
         return false;
     std::string uri = uriPath(request);

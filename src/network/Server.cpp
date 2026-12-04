@@ -473,7 +473,8 @@ void Server::processClientRequest(size_t index)
 					*selectedServer, request.getTarget());
 				if (location == NULL)
 					location = &fallbackLocation;
-
+				std::cout << "[SERVER DEBUG] Location: " << location->path << "\n";
+				std::cout << "[SERVER DEBUG] Upload path: " << location->uploadPath << "\n";
 				if (!methodIsSupported(request.getMethod()))
 					response = ResponseBuilder::error(version, 501,
 						"Not Implemented");

@@ -6,13 +6,19 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
+#include <iostream>
 Response PostHandler::handle(const Request &request, const LocationConfig &location)
 {
     std::string path;
     if(!HandlerUtils::buildUploadPath(request, location, path))
+	{
+		std::cerr << "[POST DEBUG] Failed to build upload path\n";
+		std::cerr << "[POST DEBUG] URI: " << request.getTarget() << "\n";
+		std::cerr << "[POST DEBUG] Root: " << location.root << "\n";
 		return(ResponseBuilder::error(request.getVersion(), 403,"Forbidden"));
-    struct stat info;
+    
+	}
+		struct stat info;
     bool existed = false;
     if(stat(path.c_str(), &info) == 0)
     {

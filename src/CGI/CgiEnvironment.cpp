@@ -11,6 +11,7 @@
 #include <arpa/inet.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <iostream>
 
 std::string CgiEnvironment::uriPath(const std::string &target)
 {
@@ -60,7 +61,6 @@ bool CgiEnvironment::isCgiRequest(
 	for (size_t i = 0; i < extension.size(); ++i)
 		extension[i] = static_cast<char>(std::tolower(
 			static_cast<unsigned char>(extension[i])));
-
 	return location.cgiInterpreters.find(extension) !=
 		location.cgiInterpreters.end();
 }
@@ -87,20 +87,57 @@ bool CgiEnvironment::findInterpreter(
 }
 
 bool CgiEnvironment::resolveScriptPath(
-	const Request &request,
-	const ServerConfig &server,
-	const LocationConfig &location,
-	std::string &scriptPath)
+    const Request &request,
+    const ServerConfig &server,
+    const LocationConfig &location,
+    std::string &scriptPath)
 {
-	if (!HandlerUtils::buildResourcePath(request, server, location, scriptPath))
-		return false;
+    std::string uri = uriPath(request.getTarget());
 
-	struct stat info;
-	if (stat(scriptPath.c_str(), &info) == -1 || !S_ISREG(info.st_mode))
-		return false;
-	if (access(scriptPath.c_str(), R_OK) == -1)
-		return false;
-	return true;
+    if (uri.empty() || uri[0] != '/' ||
+        HandlerUtils::hasUnsafeSegment(uri))
+        return false;
+
+    const LocationConfig *resourceLocation = NULL;
+    size_t bestLength = 0;
+
+    // Find the longest matching ordinary prefix location.
+    for (size_t i = 0; i < server.locations.size(); ++i)
+    {
+        const LocationConfig &candidate = server.locations[i];
+        const std::string &prefix = candidate.path;
+
+        if (prefix.empty())
+            continue;
+
+        // Skip extension wildcard locations.
+        if (prefix.size() > 2 &&
+            prefix[0] == '/' && prefix[1] == '*')
+            continue;
+
+        if (uri.compare(0, prefix.size(), prefix) != 0)
+            continue;
+
+        if (prefix != "/" &&
+            prefix[prefix.size() - 1] != '/' &&
+            uri.size() > prefix.size() &&
+            uri[prefix.size()] != '/')
+            continue;
+
+        if (resourceLocation == NULL ||
+            prefix.size() > bestLength)
+        {
+            resourceLocation = &candidate;
+            bestLength = prefix.size();
+        }
+    }
+
+    if (resourceLocation == NULL)
+        resourceLocation = &location;
+
+    // Build the requested resource path, but do not require it to exist.
+    return HandlerUtils::buildResourcePath(
+        request, server, *resourceLocation, scriptPath);
 }
 
 std::vector<std::string> CgiEnvironment::build(
@@ -117,8 +154,9 @@ std::vector<std::string> CgiEnvironment::build(
 
 	environment.push_back("AUTH_TYPE=");
 	environment.push_back("GATEWAY_INTERFACE=CGI/1.1");
-	environment.push_back("PATH_INFO=");
-	environment.push_back("PATH_TRANSLATED=");
+	environment.push_back("PATH_INFO=" + path);
+	environment.push_back("PATH_TRANSLATED=" +
+		(location.root.empty() ? server.root : location.root) + path);
 	environment.push_back("QUERY_STRING=" + query);
 	environment.push_back("REQUEST_METHOD=" + request.getMethod());
 	environment.push_back("SCRIPT_NAME=" + path);
@@ -174,7 +212,6 @@ std::vector<std::string> CgiEnvironment::build(
 	environment.push_back("REMOTE_IDENT=");
 	environment.push_back("REMOTE_USER=");
 
-	/* CGI reserves CONTENT_TYPE and CONTENT_LENGTH; other headers use HTTP_*. */
 	const std::map<std::string, std::string> &headers = request.getHeaders();
 	for (std::map<std::string, std::string>::const_iterator it = headers.begin();
 		 it != headers.end(); ++it)
@@ -187,6 +224,5 @@ std::vector<std::string> CgiEnvironment::build(
 			continue;
 		environment.push_back("HTTP_" + upperHeaderName(name) + "=" + it->second);
 	}
-
 	return environment;
 }

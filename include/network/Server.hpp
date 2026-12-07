@@ -27,7 +27,7 @@
 
 static const int CLIENT_TIMEOUT = 5;
 static const int CGI_TIMEOUT = 10;
-static const size_t CGI_MAX_OUTPUT = 10 * 1024 * 1024;
+static const size_t CGI_MAX_OUTPUT = 128 * 1024 * 1024;
 
 class Server
 {

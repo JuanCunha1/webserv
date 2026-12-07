@@ -259,11 +259,6 @@ void Server::handleClientEvent(size_t index)
 		return;
 	}
 
-	/*
-	** POLLHUP can arrive together with POLLIN while unread request bytes
-	** are still available. Read first; do not discard those bytes merely
-	** because the peer has closed its sending side.
-	*/
 	if (revents & (POLLIN | POLLHUP))
 	{
 		int currentIndex = findPollFd(fd);
@@ -387,6 +382,7 @@ void Server::handleClientRead(size_t index)
 
 	if (client->hasRequestError() || client->hasCompleteRequest())
 	{
+		
 		processClientRequest(index);
 		return;
 	}
@@ -399,9 +395,9 @@ void Server::handleClientRead(size_t index)
 /* Build one response, then stop reading until that response has drained. */
 void Server::processClientRequest(size_t index)
 {
+	
 	if (index >= _pollFds.size())
 		return;
-
 	int fd = _pollFds[index].fd;
 	Client *client = findClient(fd);
 	if (client == NULL || !client->beginRequestHandling())
@@ -422,12 +418,13 @@ void Server::processClientRequest(size_t index)
 	}
 	else
 	{
+		
 		const Request &request = client->getRequest();
+		
 		const std::string version = request.getVersion().empty()
 			? "HTTP/1.1" : request.getVersion();
 		closeConnection = requestWantsClose(request);
 
-		/* A half-closed client cannot issue another request. */
 		if (client->isReadClosed())
 			closeConnection = true;
 
@@ -435,6 +432,7 @@ void Server::processClientRequest(size_t index)
 			response = ResponseBuilder::error(version, 400, "Bad Request");
 		else
 		{
+			
 			ServerConfig *selectedServer = NULL;
 			ServerConfig *defaultServer = NULL;
 			std::string requestedHost = hostWithoutPort(
@@ -473,13 +471,25 @@ void Server::processClientRequest(size_t index)
 					*selectedServer, request.getTarget());
 				if (location == NULL)
 					location = &fallbackLocation;
-				std::cout << "[SERVER DEBUG] Location: " << location->path << "\n";
-				std::cout << "[SERVER DEBUG] Upload path: " << location->uploadPath << "\n";
-				if (!methodIsSupported(request.getMethod()))
-					response = ResponseBuilder::error(version, 501,
-						"Not Implemented");
+				std::size_t effectiveMaxBodySize = selectedServer->maxBodySize;
+
+				if (location->hasMaxBodySize)
+					effectiveMaxBodySize = location->maxBodySize;
+
+				if (effectiveMaxBodySize != 0 &&
+					request.getBody().size() > effectiveMaxBodySize)
+				{
+					response = ResponseBuilder::error(
+						version, 413, "Payload Too Large");
+				}
+				else if (!methodIsSupported(request.getMethod()))
+				{
+					response = ResponseBuilder::error(
+						version, 501, "Not Implemented");
+				}
 				else
 				{
+					
 					bool methodAllowed = location->allowedMethods.empty();
 					for (size_t i = 0; i < location->allowedMethods.size(); ++i)
 					{
@@ -489,27 +499,32 @@ void Server::processClientRequest(size_t index)
 							break;
 						}
 					}
-
 					if (!methodAllowed)
 						response = ResponseBuilder::error(version, 405,
 							"Method Not Allowed");
 					else
 					{
+						
 						std::string cgiExtension;
 						if (CgiEnvironment::isCgiRequest(
 								request, *location, cgiExtension))
 						{
+							
 							std::string interpreter;
 							std::string scriptPath;
 							if (!CgiEnvironment::findInterpreter(
 									*location, cgiExtension, interpreter) ||
 								access(interpreter.c_str(), X_OK) == -1)
+								{
 								response = ResponseBuilder::error(version, 500,
 									"CGI Interpreter Error");
+								}
 							else if (!CgiEnvironment::resolveScriptPath(
 									request, *selectedServer, *location, scriptPath))
+							{
 								response = ResponseBuilder::error(version, 404,
-									"CGI Script Not Found");
+								"CGI Script Not Found");
+							}
 							else
 							{
 								std::vector<std::string> cgiEnvironment =
@@ -529,7 +544,10 @@ void Server::processClientRequest(size_t index)
 					else if (request.getMethod() == "GET")
 						response = GetHandler::handle(request, *selectedServer, *location);
 					else if (request.getMethod() == "POST")
+					{
+						
 						response = PostHandler::handle(request, *location);
+					}
 					else if (request.getMethod() == "DELETE")
 						response = DeleteHandler::handle(request, *location);
 					}
@@ -615,9 +633,9 @@ void Server::handleClientWrite(size_t index)
 	currentIndex = findPollFd(fd);
 	if (currentIndex == -1)
 		return;
-
 	if (client->hasRequestError() || client->hasCompleteRequest())
 	{
+
 		processClientRequest(static_cast<size_t>(currentIndex));
 		return;
 	}
@@ -793,6 +811,8 @@ void Server::handleCgiEvent(size_t index)
 	}
 	catch (...)
 	{
+		std::cerr << "[CGI DEBUG] checkChildStatus failed"
+			  << std::endl;
 		finishCgi(task, 502);
 		return;
 	}
@@ -904,32 +924,76 @@ ServerConfig *Server::findServerConfig(int port)
 	}
 	return NULL;
 }
-
 LocationConfig *Server::findLocation(ServerConfig &server,
 	const std::string &uri)
 {
 	std::string path = uri;
 	size_t query = path.find('?');
+
 	if (query != std::string::npos)
 		path.erase(query);
 
-	LocationConfig *best = NULL;
-	size_t bestLength = 0;
+	LocationConfig *bestPrefix = NULL;
+	size_t bestPrefixLength = 0;
+
+	LocationConfig *bestWildcard = NULL;
+	size_t bestWildcardLength = 0;
+
 	for (size_t i = 0; i < server.locations.size(); ++i)
 	{
 		const std::string &prefix = server.locations[i].path;
-		if (prefix.empty() || path.compare(0, prefix.size(), prefix) != 0)
+
+		if (prefix.empty())
 			continue;
-		if (prefix[prefix.size() - 1] != '/' && path.size() > prefix.size()
-			&& path[prefix.size()] != '/' )
-			continue;
-		if (best == NULL || prefix.size() > bestLength)
+
+		// Extension wildcard: /*.bla
+		if (prefix.size() > 2 &&
+			prefix[0] == '/' && prefix[1] == '*')
 		{
-			best = &server.locations[i];
-			bestLength = prefix.size();
+			std::string extension = prefix.substr(2);
+
+			if (path.size() >= extension.size() &&
+				path.compare(path.size() - extension.size(),
+							 extension.size(), extension) == 0)
+			{
+				if (bestWildcard == NULL ||
+					extension.size() > bestWildcardLength)
+				{
+					bestWildcard = &server.locations[i];
+					bestWildcardLength = extension.size();
+				}
+			}
+			continue;
+		}
+
+		// Ordinary prefix location.
+		std::string normalizedPrefix = prefix;
+
+		if (normalizedPrefix.size() > 1 &&
+			normalizedPrefix[normalizedPrefix.size() - 1] == '/')
+			normalizedPrefix.erase(normalizedPrefix.size() - 1);
+
+		size_t length = normalizedPrefix.size();
+
+		if (path.compare(0, length, normalizedPrefix) != 0)
+			continue;
+
+		if (normalizedPrefix != "/" &&
+			path.size() > length &&
+			path[length] != '/')
+			continue;
+
+		if (bestPrefix == NULL || length > bestPrefixLength)
+		{
+			bestPrefix = &server.locations[i];
+			bestPrefixLength = length;
 		}
 	}
-	return best;
+	// Extension wildcard takes priority over prefix locations.
+	if (bestWildcard != NULL)
+		return bestWildcard;
+	
+	return bestPrefix;
 }
 
 Client *Server::findClient(int fd)
@@ -968,7 +1032,7 @@ void Server::removeClient(size_t index)
 	{
 		if ((*it)->getFd() == fd)
 		{
-			delete *it; // Client destructor closes the client FD.
+			delete *it;
 			_clients.erase(it);
 			break;
 		}

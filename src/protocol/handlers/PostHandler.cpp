@@ -10,15 +10,24 @@
 Response PostHandler::handle(const Request &request, const LocationConfig &location)
 {
     std::string path;
-    if(!HandlerUtils::buildUploadPath(request, location, path))
+	HandlerUtils::UploadPathResult result = HandlerUtils::buildUploadPath(request, location, path);
+	if (result == HandlerUtils::UPLOAD_PATH_NOT_CONFIGURED)
 	{
-		std::cerr << "[POST DEBUG] Failed to build upload path\n";
-		std::cerr << "[POST DEBUG] URI: " << request.getTarget() << "\n";
-		std::cerr << "[POST DEBUG] Root: " << location.root << "\n";
-		return(ResponseBuilder::error(request.getVersion(), 403,"Forbidden"));
-    
+		return ResponseBuilder::build(
+			request.getVersion(),
+			200,
+			"OK",
+			"Body received\n",
+			"text/plain",
+			HandlerUtils::closeConnection(request));
 	}
-		struct stat info;
+
+	if (result == HandlerUtils::UPLOAD_PATH_INVALID)
+	{
+		return ResponseBuilder::error(
+			request.getVersion(), 403, "Forbidden");
+	}
+	struct stat info;
     bool existed = false;
     if(stat(path.c_str(), &info) == 0)
     {

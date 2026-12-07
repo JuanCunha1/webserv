@@ -241,6 +241,8 @@ CgiProcess::IOResult CgiProcess::writeInput()
 
 	if (_inputOffset >= _inputBuffer.size())
 	{
+		_inputBuffer.clear();
+        _inputOffset = 0;
 		closeInput();
 		return IO_CLOSED;
 	}
@@ -263,7 +265,12 @@ CgiProcess::IOResult CgiProcess::writeInput()
 		}
 		return IO_SUCCESS;
 	}
-
+	if (count == -1)
+    {
+        if (errno == EINTR || errno == EAGAIN ||
+            errno == EWOULDBLOCK)
+            return IO_SUCCESS;
+    }
 	/* No errno inspection after write(): a failed pipe write is fatal. */
 	closeInput();
 	return IO_ERROR;
@@ -302,7 +309,9 @@ CgiProcess::IOResult CgiProcess::readOutput()
 		closeOutput();
 		return IO_CLOSED;
 	}
-
+	if (errno == EINTR || errno == EAGAIN ||
+        errno == EWOULDBLOCK)
+        return IO_SUCCESS;
 	/* No errno inspection after read(): a failed pipe read is fatal. */
 	closeOutput();
 	return IO_ERROR;

@@ -285,7 +285,9 @@ bool RequestParser::parseBody()
 				return(false);
 			}
 
-			if (_maxBodySize != 0 && body.size() + chunkSize > _maxBodySize)
+			if (_maxBodySize != 0 &&
+				(body.size() > _maxBodySize ||
+				chunkSize > _maxBodySize - body.size()))
 			{
 				_errorMessage = "Request body too large";
 				return(false);

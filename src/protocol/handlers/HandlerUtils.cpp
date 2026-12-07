@@ -36,74 +36,119 @@ bool HandlerUtils::hasUnsafeSegment(const std::string &path)
     return(false);
 }
 
-bool HandlerUtils::buildResourcePath(const Request &request, const ServerConfig &server, const LocationConfig &location, std::string &filePath)
+
+bool HandlerUtils::buildResourcePath(const Request &request,
+    const ServerConfig &server,
+    const LocationConfig &location,
+    std::string &filePath)
 {
-    std::string uri =uriPath(request);
+    std::string uri = uriPath(request);
     if (uri.empty() || uri[0] != '/' || hasUnsafeSegment(uri))
-        return(false);
-    std::string root;
-    if(location.root.empty())
-        root = server.root;
-    else
-        root = location.root;
+    {
+        return false;
+    }
+
+    std::string root = location.root.empty()
+        ? server.root : location.root;
+
     std::string relative = uri;
+
     if (!location.root.empty())
     {
-        if(uri.compare(0, location.path.size(), location.path) != 0)
-            return(false);
-        relative = uri.substr(location.path.size());
+        std::string locationPath = location.path;
+
+        if (locationPath.size() > 1 &&
+            locationPath[locationPath.size() - 1] == '/')
+            locationPath.erase(locationPath.size() - 1);
+
+        if (uri.compare(0, locationPath.size(), locationPath) != 0)
+        {
+            return false;
+        }
+
+        if (uri.size() > locationPath.size() &&
+            uri[locationPath.size()] != '/')
+        {
+            return false;
+        }
+
+        relative = uri.substr(locationPath.size());
     }
+
     while (!relative.empty() && relative[0] == '/')
-        relative.erase(0,1);
+        relative.erase(0, 1);
+
     filePath = root;
+
     if (!filePath.empty() && filePath[filePath.size() - 1] != '/')
         filePath += '/';
+
     filePath += relative;
-    return(true);
+
+    return true;
 }
 
-bool HandlerUtils::buildUploadPath(const Request &request, const LocationConfig &location, std::string &filePath)
+
+HandlerUtils::UploadPathResult HandlerUtils::buildUploadPath(
+    const Request &request,
+    const LocationConfig &location,
+    std::string &filePath)
 {
-    std::string basePath = location.uploadPath;
-
-    if (basePath.empty())
-        basePath = location.root;
-
-    std::cout << "[POST DEBUG] Upload path: " << location.uploadPath << "\n";
-    std::cout << "[POST DEBUG] Base path: " << basePath << "\n";
-    if (basePath.empty())
-        return false;
     if (location.uploadPath.empty())
-        return false;
+        return UPLOAD_PATH_NOT_CONFIGURED;
+
     std::string uri = uriPath(request);
-    if (uri.empty() || uri [0] != '/' || hasUnsafeSegment(uri))
-        return(false);
+
+    if (uri.empty() || uri[0] != '/' || hasUnsafeSegment(uri))
+        return UPLOAD_PATH_INVALID;
+
     std::string prefix = location.path;
-    if(prefix.empty())
+    if (prefix.empty())
         prefix = "/";
+
     std::string filename;
-    if(prefix == "/")
+
+    if (prefix == "/")
+    {
         filename = uri.substr(1);
+    }
     else
     {
-        if(uri.compare(0 ,prefix.size(), prefix) != 0)
-            return(false);
-        if (uri.size() <= prefix.size() || uri[prefix.size()] != '/')
-            return(false);
+    if (uri == prefix)
+    {
+        filename = prefix.substr(prefix.find_last_of('/') + 1);
+    }
+    else
+    {
+        if (uri.compare(0, prefix.size(), prefix) != 0)
+            return UPLOAD_PATH_INVALID;
+
+        if (uri[prefix.size()] != '/')
+            return UPLOAD_PATH_INVALID;
+
         filename = uri.substr(prefix.size() + 1);
     }
-    if (filename.empty()  || filename.find('/') != std::string::npos || filename == "." || filename == "..")
-        return(false);
+}
+
+    if (filename.empty() ||
+        filename.find('/') != std::string::npos ||
+        filename == "." || filename == "..")
+        return UPLOAD_PATH_INVALID;
+
     for (size_t i = 0; i < filename.size(); ++i)
     {
         if (std::iscntrl(static_cast<unsigned char>(filename[i])))
-            return(false);
+            return UPLOAD_PATH_INVALID;
     }
+
     filePath = location.uploadPath;
+
     if (filePath[filePath.size() - 1] != '/')
         filePath += '/';
+
     filePath += filename;
-    return true;
+
+    return UPLOAD_PATH_OK;
 }
 
 bool HandlerUtils::closeConnection(const Request &request)

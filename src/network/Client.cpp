@@ -56,7 +56,7 @@ void Client::setReadClosed(bool value)
 
 Client::IOResult Client::receive()
 {
-	char buffer[4096];
+	char buffer[4096000];
 
 	LOG("[CLIENT " << _fd << "] Waiting for recv()");
 
@@ -68,7 +68,6 @@ Client::IOResult Client::receive()
 				  << bytesRead << " bytes");
 
 		refreshActivityTimer();
-
 		_parser.append(
 			std::string(buffer, static_cast<size_t>(bytesRead))
 		);

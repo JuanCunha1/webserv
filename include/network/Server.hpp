@@ -17,12 +17,16 @@
 #include <map>
 #include <string>
 #include <csignal>
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include "config/ConfigParser.hpp"
 
 #include "protocol/ResponseBuilder.hpp"
 #include "protocol/handlers/GetHandler.hpp"
 #include "protocol/handlers/PostHandler.hpp"
 #include "protocol/handlers/DeleteHandler.hpp"
+#include "../../include/protocol/handlers/HandlerUtils.hpp"
 
 
 static const int CLIENT_TIMEOUT = 5;

@@ -345,6 +345,64 @@ static bool requestWantsClose(const Request &request)
 	return false;
 }
 
+static bool readConfiguredErrorPage(const ServerConfig &server, int status ,std::string &boddy, std::string &contentType)
+{
+	std::map<int, std::string>::const_iterator page = server.errorPages.find(status);
+	if (page == server.errorPages.end() || page->second.empty()  || page->second[0] != '/' || HandlerUtils::hasUnsafeSegment(page->second))
+		return(false);
+	std::string path = server.root;
+	if(!path.empty() && path[path.size() - 1] != '/')
+		path += '/';
+	path += page->second.substr(1);
+	struct stat info;
+	if (stat(path.c_str(), &info) == -1 || !S_ISREG(info.st_mode))
+		return(false);
+	int fd = open(path.c_str(), O_RDONLY);
+	if (fd == -1)
+		return false;
+	char buffer[4096];
+	while (true)
+	{
+		ssize_t bytesRead = read(fd, buffer,  sizeof(buffer));
+		if (bytesRead > 0)
+			boddy.append(buffer, static_cast<size_t>(bytesRead));
+		else if (bytesRead == 0)
+			break;
+		else
+		{
+			close(fd);
+			return false;
+		}
+	}
+	if (close(fd) == -1)
+		return false;
+	contentType = HandlerUtils::contentType(path);
+	return true;
+	
+}
+
+static void applyConfiguredErrorPage(Response &response, const ServerConfig *server)
+{
+	if (server == NULL || response.getStatus() < 400)
+		return;
+	std::map<int, std::string>::const_iterator configuredPage = server->errorPages.find(response.getStatus());
+	if (configuredPage == server->errorPages.end())
+		return;
+	std::string body;
+	std::string contentType;
+	if (!readConfiguredErrorPage(*server ,response.getStatus(), body ,contentType))
+	{
+		std::cerr << "Unable to load configured error page " << configuredPage->second << " for stus " <<response.getStatus() << std::endl;
+		return;
+	}
+	std::map<std::string, std::string> headers = response.getHeaders();
+	std::ostringstream length;
+	length << body.size();
+	headers["Content-Length"] = length.str();
+	headers["Content-Type"] = contentType;
+	response = Response(response.getStatus(), response.getReason(), response.getVersion(), headers, body);
+}
+
 void Server::handleClientRead(size_t index)
 {
 	if (index >= _pollFds.size())
@@ -395,6 +453,7 @@ void Server::processClientRequest(size_t index)
 
 	Response response;
 	bool closeConnection = false;
+	ServerConfig *errorPageServer = findServerConfig(client->getServerPort());
 
 	if (client->hasRequestError())
 	{
@@ -441,6 +500,8 @@ void Server::processClientRequest(size_t index)
 			}
 			if (selectedServer == NULL)
 				selectedServer = defaultServer;
+			if (selectedServer != NULL)
+				errorPageServer = selectedServer;
 
 			if (selectedServer == NULL)
 				response = ResponseBuilder::error(version, 500,
@@ -494,6 +555,8 @@ void Server::processClientRequest(size_t index)
 		closeConnection = true;
 	if (client->isReadClosed())
 		closeConnection = true;
+	
+	applyConfiguredErrorPage(response, errorPageServer);
 
 	std::map<std::string, std::string> headers = response.getHeaders();
 	headers["Connection"] = closeConnection ? "close" : "keep-alive";
@@ -751,13 +814,10 @@ void Server::checkTimeouts()
 		}
 
 		/* TODO: Generate the configured 408 error page when error pages exist. */
-		std::string response =
-			"HTTP/1.1 408 Request Timeout\r\n"
-			"Content-Length: 0\r\n"
-			"Connection: close\r\n"
-			"\r\n";
 
-		client->setResponse(response);
+		Response response = ResponseBuilder::error(client->getRequest().getVersion(), 408, "Request Timeout");
+		applyConfiguredErrorPage(response, findServerConfig(client->getServerPort()));
+		client->setResponse(response.toString());
 		client->setShouldClose(true);
 		_pollFds[pollIndex].events |= POLLOUT;
 	}

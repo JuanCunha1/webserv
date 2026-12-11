@@ -105,7 +105,22 @@ void CgiProcess::executeChild(
 	const std::string &scriptPath,
 	char *envp[]) const
 {
-	/* Give the CGI child its own process group so descendants can be cleaned up. */
+	std::string scriptDirectory = scriptPath;
+
+	size_t slash = scriptDirectory.find_last_of('/');
+
+	if (slash == std::string::npos)
+		scriptDirectory = ".";
+	else if (slash == 0)
+		scriptDirectory = "/";
+	else
+		scriptDirectory.erase(slash);
+
+
+	if (chdir(scriptDirectory.c_str()) == -1)
+		_exit(126);
+
+	std::string scriptFilename = scriptPath.substr(slash + 1);
 	setpgid(0, 0);
 	if (dup2(inputPipe[0], STDIN_FILENO) == -1)
 		_exit(126);
@@ -131,9 +146,8 @@ void CgiProcess::executeChild(
 
 	char *argv[3];
 	argv[0] = const_cast<char *>(interpreter.c_str());
-	argv[1] = const_cast<char *>(scriptPath.c_str());
+	argv[1] = const_cast<char *>(scriptFilename.c_str());
 	argv[2] = NULL;
-
 	execve(interpreter.c_str(), argv, envp);
 	_exit(127);
 }

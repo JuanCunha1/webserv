@@ -53,3 +53,8 @@ bash tests/run_webserv_tests.sh
 CGI tests
 bash tests/run_cgi_tests.sh
 bash tests/run_shell_cgi_tests.sh
+
+Siege tests
+siege -b -c 10 -r 100 http://127.0.0.1:8080/
+siege -b -c 20 -t 2M http://127.0.0.1:8080/
+siege -b -c 10 -r 100 -f urls.txt

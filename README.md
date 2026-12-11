@@ -85,7 +85,7 @@ Stop the server with `Ctrl+C`.
 
 The configuration file defines listening settings and the behavior of routes/locations.
 
-The following is an illustrative example. 
+The following is an illustrative example.
 
 ``` nginx
 server {
@@ -220,27 +220,24 @@ differ, but the main areas are:
                                       functionality
   -----------------------------------------------------------------------
 
-## HTTP request flow
+# HTTP Protocols and Handlers
 
-At a high level, a request passes through these stages:
+## Description
 
-1.  The event loop detects activity on a listening socket.
-2.  The server accepts a new client connection.
-3.  `poll()` reports when the client socket is ready for reading.
-4.  The server receives available bytes and accumulates the request.
-5.  The HTTP parser determines whether the request is complete and
-    valid.
-6.  The server selects the matching virtual server and route.
-7.  The appropriate handler processes the request or starts a CGI
-    process.
-8.  The response is queued and sent when the client socket is ready for
-    writing.
-9.  The connection is kept alive or closed according to the HTTP
-    connection rules and server behavior.
+This contribution to the Webserv project implements HTTP request and response handling in C++98. It covers parsing HTTP messages, representing requests and responses, and handling the `GET`, `POST`, and `DELETE` methods.
 
-Sockets and pipes used for event-driven I/O should be handled without
-blocking. Read and write operations should be performed only when the
-event loop reports the relevant descriptor as ready.
+The protocol components are:
+
+- **`Request`** stores the HTTP method, target, version, headers, and body. Header lookups are case-insensitive.
+- **`RequestParser`** parses incoming request data incrementally, since data may arrive in multiple socket reads. It supports `Content-Length`, chunked transfer encoding, a configurable body-size limit, and incomplete, complete, and error states.
+- **`Response`** represents an HTTP response and serializes its version, status, reason phrase, headers, and body.
+- **`ResponseBuilder`** provides helper functions to create successful and error responses with headers such as `Content-Length`, `Content-Type`, and `Connection`.
+
+The handlers operate on parsed `Request` objects and return `Response` objects:
+
+- **`GetHandler`** serves files from the configured document root, handles index files and optional directory listings, and reports resource errors.
+- **`PostHandler`** writes the request body to the configured upload directory. In this implementation, the target URL provides the uploaded file name.
+- **`DeleteHandler`** removes a file from the configured upload directory and returns the appropriate HTTP response.
 
 ## CGI
 
@@ -286,3 +283,6 @@ The following references are useful for understanding the protocols and system c
 - **Common Gateway Interface (CGI) — RFC 3875:** https://www.rfc-editor.org/rfc/rfc3875
 - **MDN — An overview of HTTP:** https://developer.mozilla.org/en-US/docs/Web/HTTP/Overview
 - **C++ reference:** https://en.cppreference.com/
+
+## Use of AI
+AI was used as a learning and debugging aid for the protocol and handler components. It helped answer questions about HTTP requests and responses, explain parsing and handler code, identify implementation issues, and suggest tests for checking expected behavior. The explanations and suggestions were reviewed and adapted by the project authors.

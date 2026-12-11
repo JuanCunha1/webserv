@@ -58,34 +58,24 @@ Client::IOResult Client::receive()
 {
 	char buffer[4096000];
 
-	LOG("[CLIENT " << _fd << "] Waiting for recv()");
-
 	ssize_t bytesRead = recv(_fd, buffer, sizeof(buffer), 0);
 
 	if (bytesRead > 0)
 	{
-		LOG("[CLIENT " << _fd << "] Received "
-				  << bytesRead << " bytes");
-
 		refreshActivityTimer();
 		_parser.append(
 			std::string(buffer, static_cast<size_t>(bytesRead))
 		);
-
-		LOG("[CLIENT " << _fd << "] Parser complete: "
-				  << (_parser.isComplete() ? "YES" : "NO"));
 
 		return IO_SUCCESS;
 	}
 
 	if (bytesRead == 0)
 	{
-		LOG("[CLIENT " << _fd << "] Connection closed");
 		return IO_CLOSED;
 	}
 
-	/* No errno inspection: poll() readiness was checked by Server. */
-	DEBUG_ERROR("[CLIENT " << _fd << "] recv() failed");
+
 	return IO_ERROR;
 }
 
@@ -110,7 +100,6 @@ Client::IOResult Client::sendData()
 		return IO_WOULD_BLOCK;
 	}
 
-	/* No errno inspection: a failed send is treated as a fatal I/O error. */
 	return IO_ERROR;
 }
 

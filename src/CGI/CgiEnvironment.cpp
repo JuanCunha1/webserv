@@ -87,57 +87,57 @@ bool CgiEnvironment::findInterpreter(
 }
 
 bool CgiEnvironment::resolveScriptPath(
-    const Request &request,
-    const ServerConfig &server,
-    const LocationConfig &location,
-    std::string &scriptPath)
+	const Request &request,
+	const ServerConfig &server,
+	const LocationConfig &location,
+	std::string &scriptPath)
 {
-    std::string uri = uriPath(request.getTarget());
+	std::string uri = uriPath(request.getTarget());
 
-    if (uri.empty() || uri[0] != '/' ||
-        HandlerUtils::hasUnsafeSegment(uri))
-        return false;
+	if (uri.empty() || uri[0] != '/' ||
+		HandlerUtils::hasUnsafeSegment(uri))
+		return false;
 
-    const LocationConfig *resourceLocation = NULL;
-    size_t bestLength = 0;
+	const LocationConfig *resourceLocation = NULL;
+	size_t bestLength = 0;
 
-    // Find the longest matching ordinary prefix location.
-    for (size_t i = 0; i < server.locations.size(); ++i)
-    {
-        const LocationConfig &candidate = server.locations[i];
-        const std::string &prefix = candidate.path;
+	// Find the longest matching ordinary prefix location.
+	for (size_t i = 0; i < server.locations.size(); ++i)
+	{
+		const LocationConfig &candidate = server.locations[i];
+		const std::string &prefix = candidate.path;
 
-        if (prefix.empty())
-            continue;
+		if (prefix.empty())
+			continue;
 
-        // Skip extension wildcard locations.
-        if (prefix.size() > 2 &&
-            prefix[0] == '/' && prefix[1] == '*')
-            continue;
+		// Skip extension wildcard locations.
+		if (prefix.size() > 2 &&
+			prefix[0] == '/' && prefix[1] == '*')
+			continue;
 
-        if (uri.compare(0, prefix.size(), prefix) != 0)
-            continue;
+		if (uri.compare(0, prefix.size(), prefix) != 0)
+			continue;
 
-        if (prefix != "/" &&
-            prefix[prefix.size() - 1] != '/' &&
-            uri.size() > prefix.size() &&
-            uri[prefix.size()] != '/')
-            continue;
+		if (prefix != "/" &&
+			prefix[prefix.size() - 1] != '/' &&
+			uri.size() > prefix.size() &&
+			uri[prefix.size()] != '/')
+			continue;
 
-        if (resourceLocation == NULL ||
-            prefix.size() > bestLength)
-        {
-            resourceLocation = &candidate;
-            bestLength = prefix.size();
-        }
-    }
+		if (resourceLocation == NULL ||
+			prefix.size() > bestLength)
+		{
+			resourceLocation = &candidate;
+			bestLength = prefix.size();
+		}
+	}
 
-    if (resourceLocation == NULL)
-        resourceLocation = &location;
+	if (resourceLocation == NULL)
+		resourceLocation = &location;
 
-    // Build the requested resource path, but do not require it to exist.
-    return HandlerUtils::buildResourcePath(
-        request, server, *resourceLocation, scriptPath);
+	// Build the requested resource path, but do not require it to exist.
+	return HandlerUtils::buildResourcePath(
+		request, server, *resourceLocation, scriptPath);
 }
 
 std::vector<std::string> CgiEnvironment::build(

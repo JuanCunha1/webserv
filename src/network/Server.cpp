@@ -314,7 +314,6 @@ static bool methodIsSupported(const std::string &method)
 	return method == "GET" || method == "POST" || method == "DELETE" || method == "HEAD";
 }
 
-/* Case-insensitive comma-separated Connection header token lookup. */
 static bool hasConnectionToken(const std::string &value,
 	const std::string &wanted)
 {
@@ -396,7 +395,7 @@ static void applyConfiguredErrorPage(Response &response, const ServerConfig *ser
 	std::string contentType;
 	if (!readConfiguredErrorPage(*server ,response.getStatus(), body ,contentType))
 	{
-		std::cerr << "Unable to load configured error page " << configuredPage->second << " for stus " <<response.getStatus() << std::endl;
+		std::cerr << "Unable to load configured error page " << configuredPage->second << " for status " <<response.getStatus() << std::endl;
 		return;
 	}
 	std::map<std::string, std::string> headers = response.getHeaders();
@@ -445,12 +444,10 @@ void Server::handleClientRead(size_t index)
 		return;
 	}
 
-	/* A peer half-close with an incomplete request cannot be completed. */
 	if (ioResult == Client::IO_CLOSED)
 		removeClient(index);
 }
 
-/* Build one response, then stop reading until that response has drained. */
 void Server::processClientRequest(size_t index)
 {
 
@@ -617,7 +614,6 @@ void Server::processClientRequest(size_t index)
 		}
 	}
 
-	/* Errors generated above may request close; preserve HTTP semantics. */
 	if (response.getStatus() >= 400 && client->hasRequestError())
 		closeConnection = true;
 	if (client->isReadClosed())
@@ -636,7 +632,6 @@ void Server::processClientRequest(size_t index)
 	client->setResponse(wireResponse.toString());
 	client->setShouldClose(closeConnection);
 
-	/* Do not read another request while this response is pending. */
 	int currentIndex = findPollFd(fd);
 	if (currentIndex != -1)
 	{
@@ -697,7 +692,6 @@ void Server::handleClientWrite(size_t index)
 		return;
 	}
 
-	/* No complete buffered request: wait for more bytes from the socket. */
 	_pollFds[static_cast<size_t>(currentIndex)].events |= POLLIN;
 }
 
@@ -822,7 +816,6 @@ void Server::handleCgiEvent(size_t index)
 
 	if (pipeFd == handler->getStdinFd())
 	{
-		/* A CGI program may legitimately close stdin without reading all input. */
 		if (events & (POLLHUP | POLLERR))
 		{
 			handler->closeStdin();

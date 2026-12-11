@@ -4,8 +4,8 @@ CXX = c++
 CXXFLAGS = -Wall -Wextra -Werror -std=c++98
 CPPFLAGS = -Iinclude -MMD -MP
 
-CXXFLAGS += -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
-LDFLAGS += -fsanitize=address,undefined
+#CXXFLAGS += -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
+#LDFLAGS += -fsanitize=address,undefined
 
 RM = rm -rf
 
@@ -45,7 +45,7 @@ SRCS = \
 	$(NETWORK_SRCS) \
 	$(COMMON_SRCS) \
 	$(CGI_SRCS) \
-	
+
 OBJS = $(SRCS:$(SRC_DIR)/%.cpp=$(OBJ_DIR)/%.o)
 DEPS = $(OBJS:.o=.d)
 

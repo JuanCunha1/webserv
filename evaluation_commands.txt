@@ -1,0 +1,55 @@
+Find all event-driven I/O operations
+
+grep -RnE '\b(read|recv|write|send)\s*\(' src include
+
+Find all poll calls
+grep -RnE '\b(poll|select|epoll_wait|kevent)\s*\(' src include
+
+
+Find errno usage
+grep -Rn '\berrno\b' src include
+
+Find socket operations
+grep -RnE '\b(accept|socket|bind|listen|connect|shutdown|close)\s*\(' src
+
+A. Multiple websites on different ports
+./webserv conf/eval_multi.conf
+curl -i http://127.0.0.1:8081/
+curl -i http://127.0.0.1:8082/
+
+B. Custom error page
+curl -i http://127.0.0.1:8081/not-found
+
+C. Maximum body size
+curl -i -X POST \
+    -H "Content-Type: text/plain" \
+    --data "small body" \
+    http://127.0.0.1:8081/
+
+oversized body:
+BODY=$(head -c 200 /dev/zero | tr '\0' A)
+
+curl -i -X POST \
+    -H "Content-Type: text/plain" \
+    --data "$BODY" \
+    http://127.0.0.1:8081/
+
+D. Different directories
+curl -i http://127.0.0.1:8081/images/test.txt
+curl -i http://127.0.0.1:8081/documents/test.txt
+
+E. Allowed methods
+
+curl -i http://127.0.0.1:8081/readonly/
+curl -i -X POST http://127.0.0.1:8081/readonly/
+curl -i -X DELETE http://127.0.0.1:8081/readonly/test.txt
+
+Nonexistent resource
+curl -i http://127.0.0.1:8081/does-not-exist
+
+ Basic HTTP tests
+bash tests/run_webserv_tests.sh
+
+CGI tests
+bash tests/run_cgi_tests.sh
+bash tests/run_shell_cgi_tests.sh

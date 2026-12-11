@@ -9,7 +9,7 @@
 #include <iostream>
 Response PostHandler::handle(const Request &request, const LocationConfig &location)
 {
-    std::string path;
+	std::string path;
 	HandlerUtils::UploadPathResult result = HandlerUtils::buildUploadPath(request, location, path);
 	if (result == HandlerUtils::UPLOAD_PATH_NOT_CONFIGURED)
 	{
@@ -28,13 +28,13 @@ Response PostHandler::handle(const Request &request, const LocationConfig &locat
 			request.getVersion(), 403, "Forbidden");
 	}
 	struct stat info;
-    bool existed = false;
-    if(stat(path.c_str(), &info) == 0)
-    {
-        if (!S_ISREG(info.st_mode))
+	bool existed = false;
+	if(stat(path.c_str(), &info) == 0)
+	{
+		if (!S_ISREG(info.st_mode))
 			return(ResponseBuilder::error(request.getVersion(), 403, "Forbidden"));
 		existed = true;
-    }
+	}
 	else if (errno != ENOENT)
 	{
 		if (errno == EACCES || errno == EPERM)

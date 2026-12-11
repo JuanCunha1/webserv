@@ -242,12 +242,11 @@ CgiProcess::IOResult CgiProcess::writeInput()
 	if (_inputOffset >= _inputBuffer.size())
 	{
 		_inputBuffer.clear();
-        _inputOffset = 0;
+		_inputOffset = 0;
 		closeInput();
 		return IO_CLOSED;
 	}
 
-	/* Called only after poll() reports POLLOUT for the CGI stdin pipe. */
 	ssize_t count = write(
 		_stdinFd,
 		_inputBuffer.data() + _inputOffset,
@@ -266,12 +265,12 @@ CgiProcess::IOResult CgiProcess::writeInput()
 		return IO_SUCCESS;
 	}
 	if (count == -1)
-    {
-        if (errno == EINTR || errno == EAGAIN ||
-            errno == EWOULDBLOCK)
-            return IO_SUCCESS;
-    }
-	/* No errno inspection after write(): a failed pipe write is fatal. */
+	{
+		if (errno == EINTR || errno == EAGAIN ||
+			errno == EWOULDBLOCK)
+			return IO_SUCCESS;
+	}
+
 	closeInput();
 	return IO_ERROR;
 }
@@ -288,7 +287,6 @@ CgiProcess::IOResult CgiProcess::readOutput()
 
 	char buffer[4096];
 
-	/* Called only after poll() reports POLLIN/POLLHUP for CGI stdout. */
 	ssize_t count = read(_stdoutFd, buffer, sizeof(buffer));
 	if (count > 0)
 	{
@@ -309,10 +307,6 @@ CgiProcess::IOResult CgiProcess::readOutput()
 		closeOutput();
 		return IO_CLOSED;
 	}
-	if (errno == EINTR || errno == EAGAIN ||
-        errno == EWOULDBLOCK)
-        return IO_SUCCESS;
-	/* No errno inspection after read(): a failed pipe read is fatal. */
 	closeOutput();
 	return IO_ERROR;
 }
@@ -355,7 +349,6 @@ void CgiProcess::terminate()
 	closeInput();
 	closeOutput();
 
-	/* Kill the complete CGI process group, including scripts' descendants. */
 	if (_processGroup > 0)
 	{
 		kill(-_processGroup, SIGKILL);

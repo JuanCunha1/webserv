@@ -8,6 +8,7 @@
 #include <sstream>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <iostream>
 
 static std::string htmlEscape(const std::string &value)
 {
@@ -21,7 +22,7 @@ static std::string htmlEscape(const std::string &value)
 		else if(value[i] == '>')
 			result += "&gt;";
 		else if(value[i] == '"')
-            result += "&quot;";
+			result += "&quot;";
 		else
 			result += value[i];
 	}
@@ -87,7 +88,7 @@ Response GetHandler::handle(const Request &request, const ServerConfig &server, 
 				return(ResponseBuilder::error(request.getVersion(), 500, "Internal Server Error"));
 			return(ResponseBuilder::build(request.getVersion(),200, "OK" , listing ,"text/html", HandlerUtils::closeConnection(request)));
 		}
-		else 
+		else
 			return(ResponseBuilder::error(request.getVersion(), 403, "Forbidden"));
 	}
 	if (!S_ISREG(info.st_mode))
@@ -120,5 +121,5 @@ Response GetHandler::handle(const Request &request, const ServerConfig &server, 
 	int closeResult = close(fd);
 	if (readFailed || closeResult == -1)
 		return(ResponseBuilder::error(request.getVersion(), 500, "Internal Server Error"));
-	return ResponseBuilder::build(request.getVersion(),200, "OK" , body , HandlerUtils::contentType(path), HandlerUtils::closeConnection(request));	
+	return ResponseBuilder::build(request.getVersion(),200, "OK" , body , HandlerUtils::contentType(path), HandlerUtils::closeConnection(request));
 }

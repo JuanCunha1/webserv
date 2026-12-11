@@ -43,14 +43,14 @@ std::string RequestParser::trim(const std::string &value)
 		++begin;
 	while (end > begin && (value[end -1] == ' '|| value[end - 1] == '\t'))
 		--end;
-	
+
 	return value.substr(begin, end - begin);
 }
 
 std::string RequestParser::toLower(const std::string &value)
 {
 	std::string result = value;
-	
+
 	for (size_t i = 0; i < result.size(); ++i)
 	{
 		result[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(result[i])));
@@ -153,7 +153,7 @@ bool RequestParser::parseHeaders()
 
 	if (end == std::string::npos)
 		return false;
-	
+
 	size_t lineEnd = _buffer.find("\r\n");
 
 	if (lineEnd == std::string::npos || !parseRequestLine(_buffer.substr(0, lineEnd)))
@@ -228,7 +228,7 @@ bool RequestParser::parseBody()
 
 			if (semicolon != std::string::npos)
 				sizeText.erase(semicolon);
-			
+
 			if (sizeText.empty())
 			{
 				_errorMessage = "Invalid chunk size";

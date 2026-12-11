@@ -295,7 +295,7 @@ test_partial_and_concurrent() {
 }
 
 main() {
-    echo "Webserv integration tests (CGI excluded)"
+    echo "Webserv tests"
     echo "Project: $ROOT"
     echo "Target:  $HOST:$PORT"
     echo

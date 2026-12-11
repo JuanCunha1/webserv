@@ -36,7 +36,7 @@ cleanup() {
         kill -KILL "$SERVER_PID" 2>/dev/null || true
         wait "$SERVER_PID" 2>/dev/null || true
     fi
-    rm -rf "$RUNTIME"
+
 }
 trap cleanup EXIT INT TERM
 
@@ -75,7 +75,7 @@ server {
 }
 EOF
 
-make -C "$ROOT" re || exit 1
+make -C "$ROOT" || exit 1
 (cd "$ROOT" && ./webserv "$CONFIG") >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!
 

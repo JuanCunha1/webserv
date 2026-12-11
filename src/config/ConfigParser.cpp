@@ -393,38 +393,38 @@ ConfigParser::LocationDirectiveType ConfigParser::getLocationDirectiveType(
 
 
 std::size_t ConfigParser::parseBodySize(
-    const std::string &value) const
+	const std::string &value) const
 {
-    if (value.empty())
-        throw std::runtime_error("Empty body size");
+	if (value.empty())
+		throw std::runtime_error("Empty body size");
 
-    std::size_t multiplier = 1;
-    std::string number = value;
+	std::size_t multiplier = 1;
+	std::string number = value;
 
-    char suffix = static_cast<char>(
-        std::toupper(static_cast<unsigned char>(value[value.size() - 1]))
-    );
+	char suffix = static_cast<char>(
+		std::toupper(static_cast<unsigned char>(value[value.size() - 1]))
+	);
 
-    if (!std::isdigit(static_cast<unsigned char>(suffix)))
-    {
-        if (suffix == 'K')
-            multiplier = 1024;
-        else if (suffix == 'M')
-            multiplier = 1024 * 1024;
-        else if (suffix == 'G')
-            multiplier = 1024ULL * 1024ULL * 1024ULL;
-        else
-            throw std::runtime_error("Invalid body size suffix");
+	if (!std::isdigit(static_cast<unsigned char>(suffix)))
+	{
+		if (suffix == 'K')
+			multiplier = 1024;
+		else if (suffix == 'M')
+			multiplier = 1024 * 1024;
+		else if (suffix == 'G')
+			multiplier = 1024ULL * 1024ULL * 1024ULL;
+		else
+			throw std::runtime_error("Invalid body size suffix");
 
-        number.erase(number.size() - 1);
-    }
+		number.erase(number.size() - 1);
+	}
 
-    std::size_t size = parseUnsigned(number, "client_max_body_size");
+	std::size_t size = parseUnsigned(number, "client_max_body_size");
 
-    if (size > std::numeric_limits<std::size_t>::max() / multiplier)
-        throw std::runtime_error("Body size overflow");
+	if (size > std::numeric_limits<std::size_t>::max() / multiplier)
+		throw std::runtime_error("Body size overflow");
 
-    return size * multiplier;
+	return size * multiplier;
 }
 
 void ConfigParser::parseClientMaxBodySize(

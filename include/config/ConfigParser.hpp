@@ -36,6 +36,8 @@ private:
 		LOC_UPLOAD_PATH,
 		LOC_ROOT,
 		LOC_INDEX,
+		LOC_CLIENT_MAX_BODY_SIZE,
+		LOC_CGI,
 		LOC_UNKNOWN
 	};
 
@@ -66,13 +68,14 @@ private:
 		bool hasUploadPath;
 		bool hasRoot;
 		bool hasIndex;
-
+		bool hasMaxBodySize;
 		LocationDirectivesState()
 			: hasAllowedMethods(false),
 			hasAutoindex(false),
 			hasUploadPath(false),
 			hasRoot(false),
-			hasIndex(false)
+			hasIndex(false),
+			hasMaxBodySize(false)
 		{
 		}
 	};
@@ -89,6 +92,7 @@ private:
 	void parseServerName(std::size_t &pos, ServerConfig &server);
 	void parseRoot(std::size_t &pos, ServerConfig &server);
 	void parseIndex(std::size_t &pos, ServerConfig &server);
+	std::size_t parseBodySize(const std::string &value) const;
 	void parseClientMaxBodySize(std::size_t &pos, ServerConfig &server);
 	void parseErrorPage(std::size_t &pos, ServerConfig &server);
 

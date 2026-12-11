@@ -12,13 +12,15 @@ void Server::setupSignals()
 {
 	std::signal(SIGINT, handleSignal);
 	std::signal(SIGTERM, handleSignal);
+	std::signal(SIGPIPE, SIG_IGN);
 }
 
 Server::Server()
 	: _sockets(),
 	  _clients(),
 	  _pollFds(),
-	  _serverConfigs()
+	  _serverConfigs(),
+	  _cgiManager()
 {
 }
 
@@ -26,7 +28,8 @@ Server::Server(std::vector<ServerConfig> serverConfigs)
 	: _sockets(),
 	  _clients(),
 	  _pollFds(),
-	  _serverConfigs(serverConfigs)
+	  _serverConfigs(serverConfigs),
+	  _cgiManager()
 {
 }
 
@@ -206,6 +209,12 @@ bool Server::handlePollEvent(size_t index)
 		return false;
 	}
 
+	if (isCgiFd(fd))
+	{
+		handleCgiEvent(index);
+		return findPollFd(fd) == -1;
+	}
+
 	handleClientEvent(index);
 	return findPollFd(fd) == -1;
 }
@@ -250,11 +259,6 @@ void Server::handleClientEvent(size_t index)
 		return;
 	}
 
-	/*
-	** POLLHUP can arrive together with POLLIN while unread request bytes
-	** are still available. Read first; do not discard those bytes merely
-	** because the peer has closed its sending side.
-	*/
 	if (revents & (POLLIN | POLLHUP))
 	{
 		int currentIndex = findPollFd(fd);
@@ -307,7 +311,7 @@ static std::string hostWithoutPort(const std::string &host)
 
 static bool methodIsSupported(const std::string &method)
 {
-	return method == "GET" || method == "POST" || method == "DELETE";
+	return method == "GET" || method == "POST" || method == "DELETE" || method == "HEAD";
 }
 
 /* Case-insensitive comma-separated Connection header token lookup. */
@@ -378,7 +382,7 @@ static bool readConfiguredErrorPage(const ServerConfig &server, int status ,std:
 		return false;
 	contentType = HandlerUtils::contentType(path);
 	return true;
-	
+
 }
 
 static void applyConfiguredErrorPage(Response &response, const ServerConfig *server)
@@ -425,12 +429,18 @@ void Server::handleClientRead(size_t index)
 
 	if (ioResult == Client::IO_CLOSED)
 	{
+		if (_cgiManager.findCgiByClient(fd) != NULL)
+		{
+			removeClient(index);
+			return;
+		}
 		client->setReadClosed(true);
 		_pollFds[index].events &= ~POLLIN;
 	}
 
 	if (client->hasRequestError() || client->hasCompleteRequest())
 	{
+
 		processClientRequest(index);
 		return;
 	}
@@ -443,9 +453,9 @@ void Server::handleClientRead(size_t index)
 /* Build one response, then stop reading until that response has drained. */
 void Server::processClientRequest(size_t index)
 {
+
 	if (index >= _pollFds.size())
 		return;
-
 	int fd = _pollFds[index].fd;
 	Client *client = findClient(fd);
 	if (client == NULL || !client->beginRequestHandling())
@@ -467,12 +477,13 @@ void Server::processClientRequest(size_t index)
 	}
 	else
 	{
+
 		const Request &request = client->getRequest();
+
 		const std::string version = request.getVersion().empty()
 			? "HTTP/1.1" : request.getVersion();
 		closeConnection = requestWantsClose(request);
 
-		/* A half-closed client cannot issue another request. */
 		if (client->isReadClosed())
 			closeConnection = true;
 
@@ -480,6 +491,7 @@ void Server::processClientRequest(size_t index)
 			response = ResponseBuilder::error(version, 400, "Bad Request");
 		else
 		{
+
 			ServerConfig *selectedServer = NULL;
 			ServerConfig *defaultServer = NULL;
 			std::string requestedHost = hostWithoutPort(
@@ -520,12 +532,25 @@ void Server::processClientRequest(size_t index)
 					*selectedServer, request.getTarget());
 				if (location == NULL)
 					location = &fallbackLocation;
+				std::size_t effectiveMaxBodySize = selectedServer->maxBodySize;
 
-				if (!methodIsSupported(request.getMethod()))
-					response = ResponseBuilder::error(version, 501,
-						"Not Implemented");
+				if (location->hasMaxBodySize)
+					effectiveMaxBodySize = location->maxBodySize;
+
+				if (effectiveMaxBodySize != 0 &&
+					request.getBody().size() > effectiveMaxBodySize)
+				{
+					response = ResponseBuilder::error(
+						version, 413, "Payload Too Large");
+				}
+				else if (!methodIsSupported(request.getMethod()))
+				{
+					response = ResponseBuilder::error(
+						version, 501, "Not Implemented");
+				}
 				else
 				{
+
 					bool methodAllowed = location->allowedMethods.empty();
 					for (size_t i = 0; i < location->allowedMethods.size(); ++i)
 					{
@@ -535,16 +560,58 @@ void Server::processClientRequest(size_t index)
 							break;
 						}
 					}
-
 					if (!methodAllowed)
 						response = ResponseBuilder::error(version, 405,
 							"Method Not Allowed");
+					else
+					{
+
+						std::string cgiExtension;
+						if (CgiEnvironment::isCgiRequest(
+								request, *location, cgiExtension))
+						{
+
+							std::string interpreter;
+							std::string scriptPath;
+							if (!CgiEnvironment::findInterpreter(
+									*location, cgiExtension, interpreter) ||
+								access(interpreter.c_str(), X_OK) == -1)
+								{
+								response = ResponseBuilder::error(version, 500,
+									"CGI Interpreter Error");
+								}
+							else if (!CgiEnvironment::resolveScriptPath(
+									request, *selectedServer, *location, scriptPath))
+							{
+								response = ResponseBuilder::error(version, 404,
+								"CGI Script Not Found");
+							}
+							else
+							{
+								std::vector<std::string> cgiEnvironment =
+									CgiEnvironment::build(request, scriptPath,
+										*selectedServer, *location, fd);
+								if (cgiEnvironment.empty())
+									response = ResponseBuilder::error(version, 500,
+										"CGI Environment Error");
+								else if (startCgi(fd, interpreter, scriptPath,
+										cgiEnvironment, request.getBody()))
+									return;
+								else
+									response = ResponseBuilder::error(version, 502,
+										"Bad Gateway");
+						}
+					}
 					else if (request.getMethod() == "GET")
 						response = GetHandler::handle(request, *selectedServer, *location);
 					else if (request.getMethod() == "POST")
+					{
+
 						response = PostHandler::handle(request, *location);
+					}
 					else if (request.getMethod() == "DELETE")
 						response = DeleteHandler::handle(request, *location);
+					}
 				}
 			}
 		}
@@ -555,13 +622,17 @@ void Server::processClientRequest(size_t index)
 		closeConnection = true;
 	if (client->isReadClosed())
 		closeConnection = true;
-	
+
 	applyConfiguredErrorPage(response, errorPageServer);
 
 	std::map<std::string, std::string> headers = response.getHeaders();
 	headers["Connection"] = closeConnection ? "close" : "keep-alive";
+	const bool headRequest = !client->hasRequestError()
+		&& client->getRequest().getMethod() == "HEAD";
+	const std::string wireBody = headRequest ? "" : response.getBody();
+
 	Response wireResponse(response.getStatus(), response.getReason(),
-		response.getVersion(), headers, response.getBody());
+		response.getVersion(), headers, wireBody);
 	client->setResponse(wireResponse.toString());
 	client->setShouldClose(closeConnection);
 
@@ -619,15 +690,286 @@ void Server::handleClientWrite(size_t index)
 	currentIndex = findPollFd(fd);
 	if (currentIndex == -1)
 		return;
-
 	if (client->hasRequestError() || client->hasCompleteRequest())
 	{
+
 		processClientRequest(static_cast<size_t>(currentIndex));
 		return;
 	}
 
 	/* No complete buffered request: wait for more bytes from the socket. */
 	_pollFds[static_cast<size_t>(currentIndex)].events |= POLLIN;
+}
+
+bool Server::startCgi(
+	int clientFd,
+	const std::string &interpreter,
+	const std::string &scriptPath,
+	const std::vector<std::string> &environment,
+	const std::string &requestBody)
+{
+	Client *client = findClient(clientFd);
+	int clientIndex = findPollFd(clientFd);
+	if (client == NULL || clientIndex < 0)
+		return false;
+
+	CgiHandler *handler = NULL;
+	try
+	{
+		handler = new CgiHandler(CGI_MAX_OUTPUT);
+		handler->start(interpreter, scriptPath, environment, requestBody);
+		if (!_cgiManager.add(clientFd, handler))
+		{
+			delete handler;
+			return false;
+		}
+	}
+	catch (...)
+	{
+		delete handler;
+		return false;
+	}
+
+	try
+	{
+		int inputFd = handler->getStdinFd();
+		int outputFd = handler->getStdoutFd();
+
+		if (inputFd >= 0)
+		{
+			struct pollfd inputPoll;
+			inputPoll.fd = inputFd;
+			inputPoll.events = POLLOUT;
+			inputPoll.revents = 0;
+			_pollFds.push_back(inputPoll);
+		}
+
+		if (outputFd >= 0)
+		{
+			struct pollfd outputPoll;
+			outputPoll.fd = outputFd;
+			outputPoll.events = POLLIN;
+			outputPoll.revents = 0;
+			_pollFds.push_back(outputPoll);
+		}
+	}
+	catch (...)
+	{
+		removeCgiPollFds(handler);
+		CgiTask *task = _cgiManager.findCgiByClient(clientFd);
+		if (task != NULL)
+		{
+			handler->terminate();
+			_cgiManager.remove(task);
+		}
+		return false;
+	}
+
+	client->setShouldClose(true);
+	clientIndex = findPollFd(clientFd);
+	if (clientIndex >= 0)
+		_pollFds[static_cast<size_t>(clientIndex)].events = 0;
+
+	return true;
+}
+
+void Server::removePollFdByFd(int fd)
+{
+	if (fd < 0)
+		return;
+	for (size_t i = 0; i < _pollFds.size(); ++i)
+	{
+		if (_pollFds[i].fd == fd)
+		{
+			_pollFds.erase(_pollFds.begin() + i);
+			return;
+		}
+	}
+}
+
+void Server::removeCgiPollFds(CgiHandler *handler)
+{
+	if (handler == NULL)
+		return;
+	int inputFd = handler->getStdinFd();
+	int outputFd = handler->getStdoutFd();
+	removePollFdByFd(inputFd);
+	if (outputFd != inputFd)
+		removePollFdByFd(outputFd);
+}
+
+void Server::handleCgiEvent(size_t index)
+{
+	if (index >= _pollFds.size())
+		return;
+
+	const int pipeFd = _pollFds[index].fd;
+	const short events = _pollFds[index].revents;
+
+	CgiTask *task = _cgiManager.findCgiByFd(pipeFd);
+	if (task == NULL)
+	{
+		removePollFdByFd(pipeFd);
+		return;
+	}
+
+	CgiHandler *handler = task->getHandler();
+	if (events & POLLNVAL)
+	{
+		finishCgi(task, 502);
+		return;
+	}
+
+	if (pipeFd == handler->getStdinFd())
+	{
+		/* A CGI program may legitimately close stdin without reading all input. */
+		if (events & (POLLHUP | POLLERR))
+		{
+			handler->closeStdin();
+			removePollFdByFd(pipeFd);
+		}
+		else if (events & POLLOUT)
+		{
+			CgiHandler::IOResult result = handler->handleStdinWritable();
+			if (result == CgiHandler::IO_ERROR ||
+				result == CgiHandler::IO_OUTPUT_LIMIT)
+			{
+				finishCgi(task, 502);
+				return;
+			}
+			if (result == CgiHandler::IO_CLOSED)
+				removePollFdByFd(pipeFd);
+		}
+	}
+	else if (pipeFd == handler->getStdoutFd())
+	{
+		if (events & POLLERR)
+		{
+			finishCgi(task, 502);
+			return;
+		}
+		if (events & (POLLIN | POLLHUP))
+		{
+			CgiHandler::IOResult result = handler->handleStdoutReadable();
+			if (result == CgiHandler::IO_ERROR ||
+				result == CgiHandler::IO_OUTPUT_LIMIT)
+			{
+				finishCgi(task, 502);
+				return;
+			}
+			if (result == CgiHandler::IO_CLOSED)
+				removePollFdByFd(pipeFd);
+		}
+	}
+
+	try
+	{
+		handler->checkChildStatus();
+	}
+	catch (...)
+	{
+		std::cerr << "[CGI DEBUG] checkChildStatus failed"
+			  << std::endl;
+		finishCgi(task, 502);
+		return;
+	}
+
+	if (handler->isFailed())
+	{
+		finishCgi(task, 502);
+		return;
+	}
+	if (handler->isComplete())
+		finishCgi(task, 0);
+}
+
+void Server::finishCgi(CgiTask *task, int errorStatus)
+{
+	if (task == NULL)
+		return;
+
+	const int clientFd = task->getClientFd();
+	CgiHandler *handler = task->getHandler();
+	std::string responseText;
+
+	if (errorStatus == 0)
+	{
+		if (handler->finalize())
+			responseText = handler->getHttpResponse();
+		else
+			errorStatus = 502;
+	}
+
+	if (errorStatus != 0)
+	{
+		handler->terminate();
+		const char *reason = errorStatus == 504
+			? "Gateway Timeout" : "Bad Gateway";
+		responseText = ResponseBuilder::error(
+			"HTTP/1.1", errorStatus, reason).toString();
+	}
+
+	removeCgiPollFds(handler);
+	_cgiManager.remove(task);
+
+	Client *client = findClient(clientFd);
+	int clientIndex = findPollFd(clientFd);
+	if (client == NULL || clientIndex < 0)
+		return;
+
+	client->setResponse(responseText);
+	client->setShouldClose(true);
+	_pollFds[static_cast<size_t>(clientIndex)].events = POLLOUT;
+
+}
+
+void Server::checkCgiTasks(std::time_t now)
+{
+	size_t i = 0;
+	while (i < _cgiManager.size())
+	{
+		CgiTask *task = _cgiManager.at(i);
+		if (task == NULL)
+		{
+			++i;
+			continue;
+		}
+
+		CgiHandler *handler = task->getHandler();
+		bool statusOk = true;
+		try
+		{
+			handler->checkChildStatus();
+		}
+		catch (...)
+		{
+			statusOk = false;
+		}
+
+		if (!statusOk || handler->isFailed())
+		{
+			finishCgi(task, 502);
+			continue;
+		}
+		if (!handler->isComplete() && handler->getStartTime() > 0 &&
+			now - handler->getStartTime() >= CGI_TIMEOUT)
+		{
+			finishCgi(task, 504);
+			continue;
+		}
+
+		if (handler->isComplete())
+		{
+			finishCgi(task, 0);
+			continue;
+		}
+		++i;
+	}
+}
+
+bool Server::isCgiFd(int fd) const
+{
+	return _cgiManager.findCgiByFd(fd) != NULL;
 }
 
 ServerConfig *Server::findServerConfig(int port)
@@ -639,32 +981,76 @@ ServerConfig *Server::findServerConfig(int port)
 	}
 	return NULL;
 }
-
 LocationConfig *Server::findLocation(ServerConfig &server,
 	const std::string &uri)
 {
 	std::string path = uri;
 	size_t query = path.find('?');
+
 	if (query != std::string::npos)
 		path.erase(query);
 
-	LocationConfig *best = NULL;
-	size_t bestLength = 0;
+	LocationConfig *bestPrefix = NULL;
+	size_t bestPrefixLength = 0;
+
+	LocationConfig *bestWildcard = NULL;
+	size_t bestWildcardLength = 0;
+
 	for (size_t i = 0; i < server.locations.size(); ++i)
 	{
 		const std::string &prefix = server.locations[i].path;
-		if (prefix.empty() || path.compare(0, prefix.size(), prefix) != 0)
+
+		if (prefix.empty())
 			continue;
-		if (prefix[prefix.size() - 1] != '/' && path.size() > prefix.size()
-			&& path[prefix.size()] != '/' )
-			continue;
-		if (best == NULL || prefix.size() > bestLength)
+
+		// Extension wildcard: /*.bla
+		if (prefix.size() > 2 &&
+			prefix[0] == '/' && prefix[1] == '*')
 		{
-			best = &server.locations[i];
-			bestLength = prefix.size();
+			std::string extension = prefix.substr(2);
+
+			if (path.size() >= extension.size() &&
+				path.compare(path.size() - extension.size(),
+							 extension.size(), extension) == 0)
+			{
+				if (bestWildcard == NULL ||
+					extension.size() > bestWildcardLength)
+				{
+					bestWildcard = &server.locations[i];
+					bestWildcardLength = extension.size();
+				}
+			}
+			continue;
+		}
+
+		// Ordinary prefix location.
+		std::string normalizedPrefix = prefix;
+
+		if (normalizedPrefix.size() > 1 &&
+			normalizedPrefix[normalizedPrefix.size() - 1] == '/')
+			normalizedPrefix.erase(normalizedPrefix.size() - 1);
+
+		size_t length = normalizedPrefix.size();
+
+		if (path.compare(0, length, normalizedPrefix) != 0)
+			continue;
+
+		if (normalizedPrefix != "/" &&
+			path.size() > length &&
+			path[length] != '/')
+			continue;
+
+		if (bestPrefix == NULL || length > bestPrefixLength)
+		{
+			bestPrefix = &server.locations[i];
+			bestPrefixLength = length;
 		}
 	}
-	return best;
+	// Extension wildcard takes priority over prefix locations.
+	if (bestWildcard != NULL)
+		return bestWildcard;
+
+	return bestPrefix;
 }
 
 Client *Server::findClient(int fd)
@@ -686,12 +1072,24 @@ void Server::removeClient(size_t index)
 	if (isListeningSocket(fd))
 		return;
 
+			CgiTask *cgiTask = _cgiManager.findCgiByClient(fd);
+	if (cgiTask != NULL)
+	{
+		CgiHandler *handler = cgiTask->getHandler();
+		removeCgiPollFds(handler);
+		handler->terminate();
+		_cgiManager.remove(cgiTask);
+		int clientIndex = findPollFd(fd);
+		if (clientIndex < 0)
+			return;
+		index = static_cast<size_t>(clientIndex);
+	}
 	for (std::vector<Client *>::iterator it = _clients.begin();
 		 it != _clients.end(); ++it)
 	{
 		if ((*it)->getFd() == fd)
 		{
-			delete *it; // Client destructor closes the client FD.
+			delete *it;
 			_clients.erase(it);
 			break;
 		}
@@ -821,4 +1219,6 @@ void Server::checkTimeouts()
 		client->setShouldClose(true);
 		_pollFds[pollIndex].events |= POLLOUT;
 	}
+
+	checkCgiTasks(now);
 }

@@ -1,0 +1,3 @@
+Custom error pages
+
+el parser esta acceptando las error pages pero el reponse no as esta utilizando : ResponseBuilder::error(). Quando um error tiene una pagina tiene que utilizar la pagina html que esta em error_page

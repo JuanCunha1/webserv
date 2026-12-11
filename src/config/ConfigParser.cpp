@@ -156,14 +156,6 @@ void ConfigParser::parseIndex(std::size_t &pos, ServerConfig &server)
 	expect(";", pos);
 }
 
-void ConfigParser::parseClientMaxBodySize(
-	std::size_t &pos, ServerConfig &server)
-{
-	server.maxBodySize = parseUnsigned(
-		readValue(pos), "client_max_body_size");
-	expect(";", pos);
-}
-
 void ConfigParser::parseErrorPage(
 	std::size_t &pos, ServerConfig &server)
 {
@@ -281,6 +273,39 @@ void ConfigParser::parseLocation(
 				expect(";", pos);
 				state.hasIndex = true;
 				break;
+			case LOC_CLIENT_MAX_BODY_SIZE:
+				if (state.hasMaxBodySize)
+					throw std::runtime_error(
+						"ConfigParser: duplicate client_max_body_size");
+
+				location.maxBodySize = parseBodySize(readValue(pos));
+
+				expect(";", pos);
+
+				location.hasMaxBodySize = true;
+				state.hasMaxBodySize = true;
+				break;
+			case LOC_CGI:
+			{
+				std::string extension = readValue(pos);
+				std::string interpreter = readValue(pos);
+				if (extension.size() < 2 || extension[0] != '.')
+					throw std::runtime_error(
+						"ConfigParser: CGI extension must start with '.'");
+				for (std::size_t i = 0; i < extension.size(); ++i)
+					extension[i] = static_cast<char>(std::tolower(
+						static_cast<unsigned char>(extension[i])));
+				if (interpreter.empty() || interpreter[0] != '/')
+					throw std::runtime_error(
+						"ConfigParser: CGI interpreter must be an absolute path");
+				if (location.cgiInterpreters.find(extension) !=
+					location.cgiInterpreters.end())
+					throw std::runtime_error(
+						"ConfigParser: duplicate CGI extension: " + extension);
+				location.cgiInterpreters[extension] = interpreter;
+				expect(";", pos);
+				break;
+			}
 
 			default:
 				throw std::runtime_error(
@@ -361,5 +386,53 @@ ConfigParser::LocationDirectiveType ConfigParser::getLocationDirectiveType(
 	if (directive == "upload_path") return LOC_UPLOAD_PATH;
 	if (directive == "root") return LOC_ROOT;
 	if (directive == "index") return LOC_INDEX;
+	if (directive == "cgi") return LOC_CGI;
+	if (directive == "client_max_body_size") return LOC_CLIENT_MAX_BODY_SIZE;
 	return LOC_UNKNOWN;
+}
+
+
+std::size_t ConfigParser::parseBodySize(
+    const std::string &value) const
+{
+    if (value.empty())
+        throw std::runtime_error("Empty body size");
+
+    std::size_t multiplier = 1;
+    std::string number = value;
+
+    char suffix = static_cast<char>(
+        std::toupper(static_cast<unsigned char>(value[value.size() - 1]))
+    );
+
+    if (!std::isdigit(static_cast<unsigned char>(suffix)))
+    {
+        if (suffix == 'K')
+            multiplier = 1024;
+        else if (suffix == 'M')
+            multiplier = 1024 * 1024;
+        else if (suffix == 'G')
+            multiplier = 1024ULL * 1024ULL * 1024ULL;
+        else
+            throw std::runtime_error("Invalid body size suffix");
+
+        number.erase(number.size() - 1);
+    }
+
+    std::size_t size = parseUnsigned(number, "client_max_body_size");
+
+    if (size > std::numeric_limits<std::size_t>::max() / multiplier)
+        throw std::runtime_error("Body size overflow");
+
+    return size * multiplier;
+}
+
+void ConfigParser::parseClientMaxBodySize(
+	std::size_t &pos, ServerConfig &server)
+{
+	std::string value = readValue(pos);
+
+	server.maxBodySize = parseBodySize(value);
+
+	expect(";", pos);
 }

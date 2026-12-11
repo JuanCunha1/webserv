@@ -2,6 +2,7 @@
 
 CgiProcess::CgiProcess(size_t maxOutputSize)
 	: _pid(-1),
+	  _processGroup(-1),
 	  _stdinFd(-1),
 	  _stdoutFd(-1),
 	  _inputBuffer(),
@@ -18,35 +19,7 @@ CgiProcess::CgiProcess(size_t maxOutputSize)
 
 CgiProcess::~CgiProcess()
 {
-	closeInput();
-	closeOutput();
-
-	if (_pid > 0 && !_childExited)
-	{
-		pid_t pid = _pid;
-
-		if (kill(pid, SIGKILL) == 0 || errno == ESRCH)
-		{
-			int status = 0;
-			pid_t result;
-
-			do
-			{
-				result = waitpid(pid, &status, 0);
-			}
-			while (result == -1 && errno == EINTR);
-
-			if (result == pid)
-			{
-				_exitStatus = status;
-				_childExited = true;
-			}
-			else if (result == -1 && errno == ECHILD)
-				_childExited = true;
-		}
-
-		_pid = -1;
-	}
+	terminate();
 }
 
 void CgiProcess::closeFd(int &fd)
@@ -132,6 +105,8 @@ void CgiProcess::executeChild(
 	const std::string &scriptPath,
 	char *envp[]) const
 {
+	/* Give the CGI child its own process group so descendants can be cleaned up. */
+	setpgid(0, 0);
 	if (dup2(inputPipe[0], STDIN_FILENO) == -1)
 		_exit(126);
 
@@ -240,6 +215,8 @@ void CgiProcess::start(
 		executeChild(inputPipe, outputPipe, interpreter, scriptPath, &envp[0]);
 
 	_pid = childPid;
+	_processGroup = childPid;
+	setpgid(childPid, childPid);
 
 	try
 	{
@@ -264,10 +241,13 @@ CgiProcess::IOResult CgiProcess::writeInput()
 
 	if (_inputOffset >= _inputBuffer.size())
 	{
+		_inputBuffer.clear();
+        _inputOffset = 0;
 		closeInput();
 		return IO_CLOSED;
 	}
 
+	/* Called only after poll() reports POLLOUT for the CGI stdin pipe. */
 	ssize_t count = write(
 		_stdinFd,
 		_inputBuffer.data() + _inputOffset,
@@ -276,7 +256,6 @@ CgiProcess::IOResult CgiProcess::writeInput()
 	if (count > 0)
 	{
 		_inputOffset += static_cast<size_t>(count);
-
 		if (_inputOffset >= _inputBuffer.size())
 		{
 			_inputBuffer.clear();
@@ -284,24 +263,22 @@ CgiProcess::IOResult CgiProcess::writeInput()
 			closeInput();
 			return IO_CLOSED;
 		}
-
 		return IO_SUCCESS;
 	}
-
 	if (count == -1)
-	{
-		if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-			return IO_WOULD_BLOCK;
-
-		if (errno == EPIPE)
-		{
-			closeInput();
-			return IO_ERROR;
-		}
-	}
-
+    {
+        if (errno == EINTR || errno == EAGAIN ||
+            errno == EWOULDBLOCK)
+            return IO_SUCCESS;
+    }
+	/* No errno inspection after write(): a failed pipe write is fatal. */
 	closeInput();
 	return IO_ERROR;
+}
+
+void CgiProcess::closeStdin()
+{
+	closeInput();
 }
 
 CgiProcess::IOResult CgiProcess::readOutput()
@@ -311,12 +288,11 @@ CgiProcess::IOResult CgiProcess::readOutput()
 
 	char buffer[4096];
 
+	/* Called only after poll() reports POLLIN/POLLHUP for CGI stdout. */
 	ssize_t count = read(_stdoutFd, buffer, sizeof(buffer));
-
 	if (count > 0)
 	{
 		size_t amount = static_cast<size_t>(count);
-
 		if (_maxOutputSize != 0 &&
 			(_outputBuffer.size() > _maxOutputSize ||
 			 amount > _maxOutputSize - _outputBuffer.size()))
@@ -324,7 +300,6 @@ CgiProcess::IOResult CgiProcess::readOutput()
 			closeOutput();
 			return IO_LIMIT_EXCEEDED;
 		}
-
 		_outputBuffer.append(buffer, amount);
 		return IO_SUCCESS;
 	}
@@ -334,10 +309,10 @@ CgiProcess::IOResult CgiProcess::readOutput()
 		closeOutput();
 		return IO_CLOSED;
 	}
-
-	if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)
-		return IO_WOULD_BLOCK;
-
+	if (errno == EINTR || errno == EAGAIN ||
+        errno == EWOULDBLOCK)
+        return IO_SUCCESS;
+	/* No errno inspection after read(): a failed pipe read is fatal. */
 	closeOutput();
 	return IO_ERROR;
 }
@@ -380,17 +355,19 @@ void CgiProcess::terminate()
 	closeInput();
 	closeOutput();
 
+	/* Kill the complete CGI process group, including scripts' descendants. */
+	if (_processGroup > 0)
+	{
+		kill(-_processGroup, SIGKILL);
+		_processGroup = -1;
+	}
+
 	if (_pid <= 0 || _childExited)
 		return;
 
 	pid_t pid = _pid;
-
-	if (kill(pid, SIGKILL) == -1 && errno != ESRCH)
-		return;
-
 	int status = 0;
 	pid_t result;
-
 	do
 	{
 		result = waitpid(pid, &status, 0);

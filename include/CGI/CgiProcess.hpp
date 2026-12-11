@@ -12,6 +12,7 @@
 #include <vector>
 #include <ctime>
 #include <sys/types.h>
+#include <iostream>
 
 class CgiProcess
 {
@@ -27,6 +28,7 @@ class CgiProcess
 
 	private:
 		pid_t       _pid;
+		pid_t       _processGroup;
 
 		int         _stdinFd;
 		int         _stdoutFd;
@@ -77,6 +79,7 @@ class CgiProcess
 
 		CgiProcess::IOResult writeInput();
 		CgiProcess::IOResult readOutput();
+		void closeStdin();
 
 		void start(
 			const std::string &interpreter,

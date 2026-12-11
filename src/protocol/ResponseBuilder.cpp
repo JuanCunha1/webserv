@@ -20,9 +20,10 @@ Response ResponseBuilder::ok(const std::string &version ,const std::string &body
 {
     return(build(version, 200, "OK", body, contentType, false));
 }
-
+#include <iostream>
 Response ResponseBuilder::error(const std::string &version ,int status, const std::string &reason)
 {
+    std::cout << "ResponseBuilder::error: status=" << status << ", reason=" << reason << std::endl;
     return(build(version, status, reason, reason + "\n", "text/plain", true));
 }
 

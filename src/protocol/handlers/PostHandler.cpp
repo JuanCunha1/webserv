@@ -6,13 +6,28 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
+#include <iostream>
 Response PostHandler::handle(const Request &request, const LocationConfig &location)
 {
     std::string path;
-    if(!HandlerUtils::buildUploadPath(request, location, path))
-		return(ResponseBuilder::error(request.getVersion(), 403,"Forbidden"));
-    struct stat info;
+	HandlerUtils::UploadPathResult result = HandlerUtils::buildUploadPath(request, location, path);
+	if (result == HandlerUtils::UPLOAD_PATH_NOT_CONFIGURED)
+	{
+		return ResponseBuilder::build(
+			request.getVersion(),
+			200,
+			"OK",
+			"Body received\n",
+			"text/plain",
+			HandlerUtils::closeConnection(request));
+	}
+
+	if (result == HandlerUtils::UPLOAD_PATH_INVALID)
+	{
+		return ResponseBuilder::error(
+			request.getVersion(), 403, "Forbidden");
+	}
+	struct stat info;
     bool existed = false;
     if(stat(path.c_str(), &info) == 0)
     {
